@@ -27,6 +27,45 @@ String sendATCommand(const char* cmd, unsigned long timeout) {
   return resp;
 }
 
+// 解析 AT+CNUM 响应中的号码（形如 +CNUM: "line1","+8613800138000",145）
+static String parseCnumResponse(const String& resp) {
+  int idx = resp.indexOf("+CNUM:");
+  if (idx < 0) return "";
+  int q1 = resp.indexOf(",\"", idx);
+  if (q1 < 0) return "";
+  int q2 = resp.indexOf("\"", q1 + 2);
+  if (q2 <= q1) return "";
+  String num = resp.substring(q1 + 2, q2);
+  num.trim();
+  return num;
+}
+
+// 查询本机号码并写入缓存。AT+CNUM 读取 SIM 卡 MSISDN 文件，多数国内卡可能为空。
+String querySimPhoneNumber(unsigned long timeout) {
+  lastCnumQueryMs = millis();
+  String num = parseCnumResponse(sendATCommand("AT+CNUM", timeout));
+  if (num.length() > 0) {
+    simPhoneNumber = num;
+  }
+  return num;
+}
+
+// 供 {phone} 使用：CNUM 优先，失败后按 10 分钟冷却惰性重试，最后回落到手动配置
+#define CNUM_RETRY_INTERVAL_MS (10UL * 60UL * 1000UL)
+String getOwnPhoneNumber() {
+  if (simPhoneNumber.length() == 0) {
+    unsigned long now = millis();
+    if (lastCnumQueryMs == 0 || now - lastCnumQueryMs >= CNUM_RETRY_INTERVAL_MS) {
+      querySimPhoneNumber(2000);
+      if (simPhoneNumber.length() == 0) {
+        logCaptureLn(String("⚠️ 无法获取本机号码（SIM卡未写入 MSISDN），{phone} 使用兜底配置"));
+      }
+    }
+  }
+  if (simPhoneNumber.length() > 0) return simPhoneNumber;
+  return config.manualPhone;
+}
+
 // 新增"模组断电重启"函数
 void modemPowerCycle() {
   pinMode(MODEM_EN_PIN, OUTPUT);
@@ -139,6 +178,14 @@ void modemInit() {
   } else {
     logCaptureLn(String("⚠️ 网络注册超时（无SIM卡或信号差），系统将在后台持续守护自愈"));
     modemReady = false;
+  }
+
+  // 启动时查询一次本机号码并缓存，供自定义模板的 {phone} 使用
+  querySimPhoneNumber(3000);
+  if (simPhoneNumber.length() > 0) {
+    logCaptureLn(String("本机号码: ") + simPhoneNumber);
+  } else {
+    logCaptureLn(String("本机号码未知（SIM卡未写入 MSISDN），发送时按需重试"));
   }
 }
 

@@ -1,6 +1,7 @@
 #include "push.h"
 #include "web_handlers.h"
 #include "config.h"
+#include "modem.h"
 #include "web_handlers.h"
 #include <HTTPClient.h>
 #include <mbedtls/md.h>
@@ -338,6 +339,8 @@ void sendToChannel(const PushChannel& channel, const char* sender, const char* m
       reqBody.replace("{sender}", senderEscaped);
       reqBody.replace("{message}", messageEscaped);
       reqBody.replace("{timestamp}", timestampEscaped);
+      reqBody.replace("{deviceUrl}", jsonEscape(getDeviceUrl()));
+      reqBody.replace("{phone}", jsonEscape(getOwnPhoneNumber()));
       logCaptureLn(String("自定义: " + reqBody));
       break;
     }

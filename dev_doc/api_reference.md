@@ -19,6 +19,7 @@
 | `smtpPass` | String | `config.smtpPass` |
 | `smtpSendTo` | String | `config.smtpSendTo` |
 | `adminPhone` | String | `config.adminPhone` |
+| `manualPhone` | String | `config.manualPhone`（CNUM 取不到时 `{phone}` 的兜底值） |
 | `webUser` | String | `config.webUser` |
 | `webPass` | String | `config.webPass` |
 | `numBlkList` | String | `config.numberBlackList` |
@@ -192,7 +193,11 @@
 - 钉钉: `HMAC-SHA256(timestamp+"\n"+secret)` → Base64 → URLEncode → 追加到 URL
 - 飞书: `HMAC-SHA256(timestamp+"\n"+secret)` → Base64 → 放入 JSON body
 
-**占位符**: 自定义模板（PUSH_TYPE_CUSTOM）支持 `{sender}` `{message}` `{timestamp}` 占位符替换。
+**占位符**: 自定义模板（PUSH_TYPE_CUSTOM）支持 `{sender}` `{message}` `{timestamp}` `{deviceUrl}` `{phone}` 占位符替换。
+
+- `{deviceUrl}`：`getDeviceUrl()` 的结果，形如 `http://192.168.10.124/`
+- `{phone}`：`getOwnPhoneNumber()` 的结果。优先使用启动时 `AT+CNUM` 缓存的本机号码；为空时按 10 分钟冷却惰性重试；仍取不到则回落到 `config.manualPhone`；两者皆空时输出空字符串
+- 以上两个变量仅作用于自定义模板的请求体，URL 与其他固定格式通道不受影响
 
 ---
 
@@ -396,6 +401,7 @@ HTTP Basic Authentication，账号密码来自 `config.webUser` / `config.webPas
 | `%WEB_USER%` / `%WEB_PASS%` | `config.webUser` / `config.webPass` |
 | `%SMTP_SERVER%` ~ `%SMTP_SEND_TO%` | `config.smtp*` |
 | `%ADMIN_PHONE%` | `config.adminPhone` |
+| `%MANUAL_PHONE%` | `config.manualPhone` |
 | `%NUMBER_BLACK_LIST%` | `config.numberBlackList` |
 | `%SMTP_CHECK%` | 邮件配置是否完整 |
 | `%PUSH_COUNT%` | 已启用的有效推送通道数 |

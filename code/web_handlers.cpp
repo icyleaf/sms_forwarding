@@ -231,6 +231,7 @@ void handleRoot() {
   html.replace("%SMTP_PASS%", config.smtpPass);
   html.replace("%SMTP_SEND_TO%", config.smtpSendTo);
   html.replace("%ADMIN_PHONE%", config.adminPhone);
+  html.replace("%MANUAL_PHONE%", config.manualPhone);
   html.replace("%NUMBER_BLACK_LIST%", config.numberBlackList);
   html.replace("%OPERATOR_PLMN%", config.operatorPlmn);
 
@@ -304,7 +305,7 @@ void handleRoot() {
     // 自定义模板区域
     channelsHtml += "<div id=\"custom" + idx + "\" style=\"display:none;\">";
     channelsHtml += "<div class=\"form-group\">";
-    channelsHtml += "<label>请求体模板（使用 {sender} {message} {timestamp} 占位符）</label>";
+    channelsHtml += "<label>请求体模板（使用 {sender} {message} {timestamp} {deviceUrl} {phone} 占位符）</label>";
     channelsHtml += "<textarea name=\"push" + idx + "body\" rows=\"4\" style=\"width:100%;font-family:monospace;\">" + config.pushChannels[i].customBody + "</textarea>";
     channelsHtml += "</div>";
     channelsHtml += "</div>";
@@ -636,18 +637,9 @@ void handleQuery() {
     }
     message += "<tr><td>ICCID</td><td>" + iccid + "</td></tr>";
     
-    // 查询本机号码 (如果SIM卡支持)
-    resp = sendATCommand("AT+CNUM", 2000);
-    String phoneNum = "未存储或不支持";
-    if (resp.indexOf("+CNUM:") >= 0) {
-      int idx = resp.indexOf(",\"");
-      if (idx >= 0) {
-        int endIdx = resp.indexOf("\"", idx + 2);
-        if (endIdx > idx) {
-          phoneNum = resp.substring(idx + 2, endIdx);
-        }
-      }
-    }
+    // 查询本机号码 (如果SIM卡支持)，成功后写入全局缓存供 {phone} 使用
+    String phoneNum = querySimPhoneNumber(2000);
+    if (phoneNum.length() == 0) phoneNum = "未存储或不支持";
     message += "<tr><td>本机号码</td><td>" + phoneNum + "</td></tr>";
     
     message += "</table>";
@@ -1054,6 +1046,12 @@ void handleSave() {
   // 管理员 & 黑名单表单：只在字段存在时更新
   if (server.hasArg("adminPhone")) {
     config.adminPhone = server.arg("adminPhone");
+  }
+  if (server.hasArg("manualPhone")) {
+    String manualPhone = server.arg("manualPhone");
+    manualPhone.trim();
+    if (manualPhone.length() > 20) manualPhone = manualPhone.substring(0, 20);
+    config.manualPhone = manualPhone;
   }
   if (server.hasArg("numberBlackList")) {
     config.numberBlackList = server.arg("numberBlackList");

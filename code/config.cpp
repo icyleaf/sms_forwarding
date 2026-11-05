@@ -14,6 +14,7 @@ void saveConfig() {
   preferences.putString("webPass", config.webPass);
   preferences.putString("numBlkList", config.numberBlackList);
   preferences.putString("operPlmn", config.operatorPlmn);
+  preferences.putString("manualPhone", config.manualPhone);
   
   // 保存推送通道配置
   for (int i = 0; i < MAX_PUSH_CHANNELS; i++) {
@@ -57,6 +58,7 @@ void loadConfig() {
   config.webPass = preferences.getString("webPass", DEFAULT_WEB_PASS);
   config.numberBlackList = preferences.getString("numBlkList", "");
   config.operatorPlmn = preferences.getString("operPlmn", "");
+  config.manualPhone = preferences.getString("manualPhone", "");
   
   // 加载推送通道配置
   for (int i = 0; i < MAX_PUSH_CHANNELS; i++) {

@@ -107,7 +107,7 @@ checkSerial1URC();             // 5. 检查模组URC(短信上报)
 - `url` — Webhook URL（GET 类型则为目标 URL）
 - `key1` — 通用参数 1（token/secret/chat_id 等）
 - `key2` — 通用参数 2（channel/bot_token 等）
-- `customBody` — 自定义模板的 HTTP body
+- `customBody` — 自定义模板的 HTTP body（支持 `{sender}` `{message}` `{timestamp}` `{deviceUrl}` `{phone}`）
 
 ### Config 结构体
 
@@ -173,6 +173,7 @@ Namespace: "sms_config"
 ├── smtpPass    (String)
 ├── smtpSendTo  (String)
 ├── adminPhone  (String)
+├── manualPhone (String, CNUM 取不到时 {phone} 的兜底值)
 ├── webUser     (String, 默认 "admin")
 ├── webPass     (String, 默认 "admin123")
 ├── numBlkList  (String, 换行分隔)
@@ -223,6 +224,13 @@ ESP32-C3                   4G 模组
 |---|---|---|---|
 | `sendATCommand()` | String (完整响应) | 收到 OK/ERROR 后 `delay(50)` | 需要解析响应内容 |
 | `sendATandWaitOK()` | bool | 无额外 delay | 快速幂等检查 |
+
+### 本机号码获取（AT+CNUM）
+
+- `querySimPhoneNumber()` 发送 `AT+CNUM`（默认 2 秒超时），解析 `+CNUM: "line1","+86...",145` 中的号码并写入全局缓存 `simPhoneNumber`，同时记录 `lastCnumQueryMs`。
+- `modemInit()` 末尾会主动查询一次；SIM 卡未写入 MSISDN 时缓存为空。
+- `getOwnPhoneNumber()` 供 `{phone}` 使用：缓存为空且距上次查询超过 10 分钟时惰性重试一次，仍失败则回落到 `config.manualPhone`，两者皆空时返回空字符串。
+- Web「模组诊断 → SIM 信息」的 `AT+CNUM` 查询成功后会顺带回写缓存，可当作手动刷新入口。
 
 ### 模组电源控制
 
@@ -298,6 +306,7 @@ sendSMSToServer(sender, message, timestamp)
                  ├─ SERVERCHAN → POST title=&desp= (form-urlencoded)
                  │               └─ 默认URL: https://sctapi.ftqq.com/{key1}.send
                  ├─ CUSTOM     → POST (使用 customBody 模板替换)
+                 │               └─ {sender} {message} {timestamp} {deviceUrl} {phone}
                  ├─ FEISHU     → POST {timestamp?, sign?, msg_type, content}
                  │               └─ 有secret → HMAC-SHA256签名
                  ├─ GOTIFY     → POST {title, message, priority}
@@ -497,6 +506,7 @@ SPA 页面中的 `%PLACEHOLDER%` 在 `handleRoot()` 中通过 `html.replace()` �
 | `%WEB_USER%` / `%WEB_PASS%` | `config.webUser` / `config.webPass` |
 | `%SMTP_SERVER%` ~ `%SMTP_SEND_TO%` | `config.smtp*` |
 | `%ADMIN_PHONE%` | `config.adminPhone` |
+| `%MANUAL_PHONE%` | `config.manualPhone` |
 | `%NUMBER_BLACK_LIST%` | `config.numberBlackList` |
 | `%PUSH_CHANNELS%` | 循环生成 5 个通道的 HTML 表单 |
 | `%RULES_PANEL%` | 兜底动作 + 10 条规则卡片 + 保存按钮 |

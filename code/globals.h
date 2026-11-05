@@ -37,5 +37,7 @@ extern bool timeSynced;
 extern bool modemReady;
 extern unsigned long lastPrintTime;
 extern ConcatSms concatBuffer[MAX_CONCAT_MESSAGES];
+extern String simPhoneNumber;          // AT+CNUM 查到的本机号码缓存（空表示未知）
+extern unsigned long lastCnumQueryMs;  // 上次 AT+CNUM 查询时刻（millis）
 
 #endif

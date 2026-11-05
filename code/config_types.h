@@ -29,7 +29,7 @@ struct PushChannel {
   String url;             // 推送URL（webhook地址）
   String key1;            // 额外参数1（如：钉钉secret、pushplus token等）
   String key2;            // 额外参数2（备用）
-  String customBody;      // 自定义请求体模板（使用 {sender} {message} {timestamp} 占位符）
+  String customBody;      // 自定义请求体模板（使用 {sender} {message} {timestamp} {deviceUrl} {phone} 占位符）
 };
 
 // 转发规则：命中后的动作
@@ -72,6 +72,7 @@ struct Config {
   String webPass;      // Web管理密码
   String numberBlackList;  // 号码黑名单（换行符分隔）
   String operatorPlmn; // 首选/Fallback 运营商PLMN代码（如 44010，留空为自动）
+  String manualPhone;  // 本机号码兜底（CNUM 取不到时用于 {phone}，留空表示不输出）
   ForwardRule rules[MAX_FORWARD_RULES];  // 有序转发规则，首个命中生效
   RuleAction fallbackAction;             // 兜底动作（无规则命中时）
   int8_t fallbackTarget;                 // 兜底目标

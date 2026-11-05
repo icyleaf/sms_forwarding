@@ -352,6 +352,15 @@ const char* htmlPage = R"rawliteral(
         </div>
       </div>
       <div class="card">
+        <div class="card-header">📱 本机号码（兜底）</div>
+        <div class="card-body">
+          <div class="form-group">
+            <input class="form-input" type="text" name="manualPhone" value="%MANUAL_PHONE%" placeholder="+8613800138000" maxlength="20">
+            <p class="form-hint">仅当 SIM 卡未写入本机号码（AT+CNUM 为空）时生效，用于自定义模板的 {phone} 变量</p>
+          </div>
+        </div>
+      </div>
+      <div class="card">
         <div class="card-header">🚫 号码黑名单</div>
         <div class="card-body">
           <div class="form-group">
@@ -564,7 +573,7 @@ const char* htmlPage = R"rawliteral(
       else if (type == 4) { hint.innerHTML = '钉钉机器人<br>填写 Webhook 地址，加签需填 Secret'; extra.style.display='block'; document.getElementById('key1label'+idx).innerText='Secret（加签密钥，可选）'; document.getElementById('key1'+idx).placeholder='SEC...'; }
       else if (type == 5) { hint.innerHTML = 'PushPlus<br>填写 Token，URL 留空使用默认'; extra.style.display='block'; document.getElementById('key1label'+idx).innerText='Token'; document.getElementById('key1'+idx).placeholder='pushplus token'; if(kg)kg.style.display='block'; document.getElementById('key2label'+idx).innerText='发送渠道'; document.getElementById('key2'+idx).placeholder='wechat / extension / app'; }
       else if (type == 6) { hint.innerHTML = 'Server酱<br>填写 SendKey，URL 留空使用默认'; extra.style.display='block'; document.getElementById('key1label'+idx).innerText='SendKey'; document.getElementById('key1'+idx).placeholder='SCT...'; }
-      else if (type == 7) { hint.innerHTML = '自定义模板<br>使用 {sender} {message} {timestamp} 占位符'; custom.style.display='block'; }
+      else if (type == 7) { hint.innerHTML = '自定义模板<br>使用 {sender} {message} {timestamp} {deviceUrl} {phone} 占位符'; custom.style.display='block'; }
       else if (type == 8) { hint.innerHTML = '飞书机器人<br>已预填官方地址，需在其末尾拼接你的 Hook Token；签名验证另填 Secret'; extra.style.display='block'; document.getElementById('key1label'+idx).innerText='Secret（签名密钥，可选）'; document.getElementById('key1'+idx).placeholder='飞书签名密钥'; }
       else if (type == 9) { hint.innerHTML = 'Gotify<br>填写服务器地址 + 应用 Token'; extra.style.display='block'; document.getElementById('key1label'+idx).innerText='Token（应用 Token）'; document.getElementById('key1'+idx).placeholder='A...'; }
       else if (type == 10) { hint.innerHTML = 'Telegram Bot<br>Chat ID（参数1）+ Bot Token（参数2）'; extra.style.display='block'; document.getElementById('key1label'+idx).innerText='Chat ID'; document.getElementById('key1'+idx).placeholder='123456789'; if(kg)kg.style.display='block'; document.getElementById('key2label'+idx).innerText='Bot Token'; document.getElementById('key2'+idx).placeholder='12345678:ABC...'; }

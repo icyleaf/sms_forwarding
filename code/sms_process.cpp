@@ -3,6 +3,7 @@
 #include "modem.h"
 #include "web_handlers.h"
 #include "push.h"
+#include "rules.h"
 #include "web_handlers.h"
 
 // 初始化长短信缓存
@@ -160,10 +161,7 @@ bool isHexString(const String& str) {
 bool isInNumberBlackList(const char* sender) {
   if (config.numberBlackList.length() == 0) return false;
 
-  String originalSender = String(sender);
-  bool has86 = originalSender.startsWith("+86");
-  String strippedSender = has86 ? originalSender.substring(3) : "";
-
+  String normalizedSender = normalizePhone(String(sender));
   int listLen = (int)config.numberBlackList.length();
 
   int start = 0;
@@ -174,7 +172,7 @@ bool isInNumberBlackList(const char* sender) {
     String line = config.numberBlackList.substring(start, end);
     line.trim();
 
-    if (line.length() > 0 && (line.equals(originalSender) || (has86 && line.equals(strippedSender)))) {
+    if (line.length() > 0 && normalizePhone(line).equals(normalizedSender)) {
       return true;
     }
 
@@ -187,20 +185,7 @@ bool isInNumberBlackList(const char* sender) {
 // 检查发送者是否为管理员
 bool isAdmin(const char* sender) {
   if (config.adminPhone.length() == 0) return false;
-  
-  // 去除可能的国际区号前缀进行比较
-  String senderStr = String(sender);
-  String adminStr = config.adminPhone;
-  
-  // 去除+86前缀
-  if (senderStr.startsWith("+86")) {
-    senderStr = senderStr.substring(3);
-  }
-  if (adminStr.startsWith("+86")) {
-    adminStr = adminStr.substring(3);
-  }
-  
-  return senderStr.equals(adminStr);
+  return normalizePhone(String(sender)).equals(normalizePhone(config.adminPhone));
 }
 
 // 处理管理员命令
@@ -289,12 +274,26 @@ void processSmsContent(const char* sender, const char* text, const char* timesta
     }
   }
 
-  // 发送通知http（推送到所有启用的通道）
-  sendSMSToServer(sender, text, timestamp);
-  // 发送通知邮件
-  String subject = ""; subject+="短信";subject+=sender;subject+=",";subject+=text;
-  String body = ""; body+="来自：";body+=sender;body+="，时间：";body+=timestamp;body+="，内容：";body+=text;
-  sendEmailNotification(subject.c_str(), body.c_str());
+  // ---- 转发规则判定（首个命中生效，未命中走兜底） ----
+  RuleDecision decision = evaluateRules(sender, text, true);
+  String ruleLabel = decision.ruleIndex >= 0
+    ? ("规则 " + String(decision.ruleIndex + 1) + (config.rules[decision.ruleIndex].name[0] ? String("「") + config.rules[decision.ruleIndex].name + "」" : String("")))
+    : String("兜底");
+
+  if (decision.action == RULE_ACTION_DROP) {
+    logCaptureLn(String("🗑 已丢弃（") + ruleLabel + "）");
+    return;
+  }
+
+  if (decision.action == RULE_ACTION_DROP_LOG) {
+    logCaptureLn(String("🗑 已丢弃并记录（") + ruleLabel + "）");
+    logCaptureLn(String("  发送者: ") + sender);
+    logCaptureLn(String("  内容: ") + text);
+    return;
+  }
+
+  logCaptureLn(String("➡ ") + ruleLabel + " → " + ruleTargetLabel(decision.target));
+  sendSmsToTarget(decision.target, sender, text, timestamp);
 }
 
 // 处理URC和PDU

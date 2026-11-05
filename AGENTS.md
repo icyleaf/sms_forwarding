@@ -4,7 +4,9 @@
 
 ## 构建与烧录
 
-使用 `arduino-cli`（路径随机器不同，需自行确认），板型 FQBN: `esp32:esp32:makergo_c3_supermini`，串口按真实情况来。
+使用 `arduino-cli`（路径随机器不同，需自行确认），板型 FQBN: `esp32:esp32:makergo_c3_supermini:PartitionScheme=no_ota`，串口按真实情况来。
+
+> `no_ota` 分区是必需的：默认分区只剩约 10 KB 余量，固件已无法继续增长。项目不使用 OTA，且 `nvs` 偏移不变（0x9000），切换分区不会丢配置。
 
 ```powershell
 $env:Path = "C:\Program Files\Arduino IDE\resources\app\lib\backend\resources;$env:Path"
@@ -12,10 +14,10 @@ $env:ARDUINO_DIRECTORIES_DATA = "D:\dev\arduino_pack"
 $env:ARDUINO_DIRECTORIES_USER = "D:\dev\arduino_pack\user"
 
 # 编译（首次约 3-5 分钟，不要提前中断）
-arduino-cli compile --fqbn esp32:esp32:makergo_c3_supermini --build-path "D:\dev\arduino_pack\build" "<项目路径>\code"
+arduino-cli compile --fqbn esp32:esp32:makergo_c3_supermini:PartitionScheme=no_ota --build-path "D:\dev\arduino_pack\build" "<项目路径>\code"
 
 # 烧录
-arduino-cli upload --fqbn esp32:esp32:makergo_c3_supermini --port COM4 --input-dir "D:\dev\arduino_pack\build" "<项目路径>\code"
+arduino-cli upload --fqbn esp32:esp32:makergo_c3_supermini:PartitionScheme=no_ota --port COM4 --input-dir "D:\dev\arduino_pack\build" "<项目路径>\code"
 
 # 串口日志（115200）
 arduino-cli monitor --port COM4 --config 115200
@@ -37,7 +39,8 @@ code/
 ├── config.h/.cpp         # NVS 配置存取、有效性校验
 ├── modem.h/.cpp          # AT 指令、电源控制、短信发送
 ├── push.h/.cpp           # 多通道推送、邮件通知、加密/编码工具
-├── sms_process.h/.cpp    # URC 解析、长短信合并、黑名单、管理员命令
+├── rules.h/.cpp          # 转发规则匹配、动作/目标解析
+├── sms_process.h/.cpp    # URC 解析、长短信合并、黑名单、管理员命令、规则入口
 ├── web_handlers.h/.cpp   # HTTP 处理器 + 日志环形缓冲区
 ├── web_html.h/.cpp       # SPA HTML 模板（模板占位符 %KEY% 替换）
 ├── task_types.h          # 任务/结果结构体定义
@@ -53,6 +56,7 @@ dev_doc/                  # 架构/API/模块详细文档（改代码前先读�
 - **日志输出必须用 `logCapture()` / `logCaptureLn()` / `logCaptureF()`**（web_handlers.cpp），不要直接用 Serial.print——这些函数同时写入串口和 Web 端可见的 120 行环形缓冲区。`logCapture` 不换行，`logCaptureLn` 提交整行。
 - **配置持久化走 NVS**（Preferences，namespace `"sms_config"`）：新增配置字段需同步修改 config_types.h、saveConfig/loadConfig、handleSave 和 web_html.cpp 表单。
 - **新增推送通道**：在 PushType 枚举加类型 → push.cpp 的 sendToChannel() 加 case → config.cpp 的 isPushChannelValid() 加校验 → web_html.cpp 加 UI 选项。
+- **转发规则**（rules.h/.cpp）：有序列表，首个命中生效；两个匹配字段都是子串匹配（ASCII 忽略大小写），同时填写取 AND；动作只有转发/丢弃/丢弃并记录；目标编码见 config_types.h（0..4 通道、-1 邮件、-2 全部）。规则不能覆盖黑名单和管理员命令，两者仍在规则之前执行。
 - 短信用 **PDU 模式**（中文短信必需），解析用 pdulib。
 - 主循环是单线程 Arduino 模型，HTTP 与 URC 处理均为非阻塞；避免在 loop 路径中引入长阻塞（模组初始化等慢操作已有异步化结构，见 task_types.h）。
 - 启动时主动 `AT+CGACT=0,1` 禁用 4G 数据连接以省流量，勿移除。

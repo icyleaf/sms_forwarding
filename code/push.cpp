@@ -438,3 +438,34 @@ void sendSMSToServer(const char* sender, const char* message, const char* timest
   }
   logCaptureLn(String("=== 多通道推送完成 ===\n"));
 }
+
+// 短信邮件通知（格式与旧版保持一致）
+static void sendSmsEmail(const char* sender, const char* message, const char* timestamp) {
+  String subject = "短信"; subject += sender; subject += ","; subject += message;
+  String body = "来自："; body += sender; body += "，时间："; body += timestamp; body += "，内容："; body += message;
+  sendEmailNotification(subject.c_str(), body.c_str());
+}
+
+// 按规则目标发送一条短信通知
+void sendSmsToTarget(int8_t target, const char* sender, const char* message, const char* timestamp) {
+  if (target == RULE_TARGET_EMAIL) {
+    sendSmsEmail(sender, message, timestamp);
+    return;
+  }
+
+  if (target >= 0 && target < MAX_PUSH_CHANNELS) {
+    const PushChannel& ch = config.pushChannels[target];
+    if (isPushChannelValid(ch)) {
+      if (WiFi.status() != WL_CONNECTED) {
+        logCaptureLn(String("WiFi未连接，跳过推送"));
+        return;
+      }
+      sendToChannel(ch, sender, message, timestamp);
+      return;
+    }
+    logCaptureLn(String("规则目标通道不可用，回落到全部启用通道"));
+  }
+
+  sendSMSToServer(sender, message, timestamp);
+  sendSmsEmail(sender, message, timestamp);
+}

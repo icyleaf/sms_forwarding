@@ -26,7 +26,20 @@ void saveConfig() {
     preferences.putString((prefix + "k2").c_str(), config.pushChannels[i].key2);
     preferences.putString((prefix + "body").c_str(), config.pushChannels[i].customBody);
   }
-  
+
+  // 保存转发规则
+  for (int i = 0; i < MAX_FORWARD_RULES; i++) {
+    String prefix = "rule" + String(i);
+    preferences.putBool((prefix + "en").c_str(), config.rules[i].enabled);
+    preferences.putUChar((prefix + "act").c_str(), (uint8_t)config.rules[i].action);
+    preferences.putChar((prefix + "tgt").c_str(), config.rules[i].target);
+    preferences.putString((prefix + "name").c_str(), config.rules[i].name);
+    preferences.putString((prefix + "sender").c_str(), config.rules[i].sender);
+    preferences.putString((prefix + "text").c_str(), config.rules[i].text);
+  }
+  preferences.putUChar("fbAct", (uint8_t)config.fallbackAction);
+  preferences.putChar("fbTgt", config.fallbackTarget);
+
   preferences.end();
   logCaptureLn(String("配置已保存"));
 }
@@ -56,7 +69,36 @@ void loadConfig() {
     config.pushChannels[i].key2 = preferences.getString((prefix + "k2").c_str(), "");
     config.pushChannels[i].customBody = preferences.getString((prefix + "body").c_str(), "");
   }
-  
+
+  // 加载转发规则
+  for (int i = 0; i < MAX_FORWARD_RULES; i++) {
+    String prefix = "rule" + String(i);
+    ForwardRule& r = config.rules[i];
+    r.enabled = preferences.getBool((prefix + "en").c_str(), false);
+    r.action = (RuleAction)preferences.getUChar((prefix + "act").c_str(), RULE_ACTION_FORWARD);
+    r.target = (int8_t)preferences.getChar((prefix + "tgt").c_str(), RULE_TARGET_ALL);
+    String name = preferences.getString((prefix + "name").c_str(), "");
+    String sender = preferences.getString((prefix + "sender").c_str(), "");
+    String text = preferences.getString((prefix + "text").c_str(), "");
+    snprintf(r.name, sizeof(r.name), "%s", name.c_str());
+    snprintf(r.sender, sizeof(r.sender), "%s", sender.c_str());
+    snprintf(r.text, sizeof(r.text), "%s", text.c_str());
+    if (r.action != RULE_ACTION_DROP && r.action != RULE_ACTION_DROP_LOG) {
+      r.action = RULE_ACTION_FORWARD;
+    }
+    if (r.target < RULE_TARGET_ALL || r.target >= MAX_PUSH_CHANNELS) {
+      r.target = RULE_TARGET_ALL;
+    }
+  }
+  config.fallbackAction = (RuleAction)preferences.getUChar("fbAct", RULE_ACTION_FORWARD);
+  if (config.fallbackAction != RULE_ACTION_DROP && config.fallbackAction != RULE_ACTION_DROP_LOG) {
+    config.fallbackAction = RULE_ACTION_FORWARD;
+  }
+  config.fallbackTarget = (int8_t)preferences.getChar("fbTgt", RULE_TARGET_ALL);
+  if (config.fallbackTarget < RULE_TARGET_ALL || config.fallbackTarget >= MAX_PUSH_CHANNELS) {
+    config.fallbackTarget = RULE_TARGET_ALL;
+  }
+
   // 兼容旧配置：如果有旧的httpUrl配置，迁移到第一个通道
   String oldHttpUrl = preferences.getString("httpUrl", "");
   if (oldHttpUrl.length() > 0 && !config.pushChannels[0].enabled) {

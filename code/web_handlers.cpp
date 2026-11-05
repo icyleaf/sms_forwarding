@@ -3,6 +3,7 @@
 #include "config.h"
 #include "modem.h"
 #include "push.h"
+#include "rules.h"
 #include "wifi_config.h"
 
 // ---- 日志环形缓冲区 ----
@@ -69,6 +70,145 @@ bool checkAuth() {
     return false;
   }
   return true;
+}
+
+// ---- 转发规则页面片段构建 ----
+
+// 复制到定长缓冲，按 UTF-8 边界截断，避免切断多字节字符
+static void copyBounded(char* dst, size_t dstSize, const String& src) {
+  size_t maxLen = dstSize - 1;
+  size_t n = src.length();
+  if (n > maxLen) {
+    n = maxLen;
+    while (n > 0 && ((unsigned char)src.charAt(n) & 0xC0) == 0x80) n--;
+  }
+  memcpy(dst, src.c_str(), n);
+  dst[n] = 0;
+}
+
+static void trimChars(char* s) {
+  if (!s) return;
+  char* p = s;
+  while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+  if (p != s) memmove(s, p, strlen(p) + 1);
+  size_t len = strlen(s);
+  while (len > 0) {
+    char c = s[len - 1];
+    if (c == ' ' || c == '\t' || c == '\r' || c == '\n') s[--len] = 0;
+    else break;
+  }
+}
+
+static String htmlEscape(const String& s) {
+  String out = "";
+  out.reserve(s.length() + 8);
+  for (unsigned int i = 0; i < s.length(); i++) {
+    char c = s.charAt(i);
+    switch (c) {
+      case '&':  out += "&amp;";  break;
+      case '<':  out += "&lt;";   break;
+      case '>':  out += "&gt;";   break;
+      case '"':  out += "&quot;"; break;
+      default:   out += c;
+    }
+  }
+  return out;
+}
+
+static String buildActionOptions(RuleAction current) {
+  String h = "";
+  h += "<option value=\"0\"" + String(current == RULE_ACTION_FORWARD ? " selected" : "") + ">转发</option>";
+  h += "<option value=\"1\"" + String(current == RULE_ACTION_DROP ? " selected" : "") + ">丢弃</option>";
+  h += "<option value=\"2\"" + String(current == RULE_ACTION_DROP_LOG ? " selected" : "") + ">丢弃并记录</option>";
+  return h;
+}
+
+static String buildTargetOptions(int8_t current) {
+  String h = "";
+  h += "<option value=\"" + String((int)RULE_TARGET_ALL) + "\"" + String(current == RULE_TARGET_ALL ? " selected" : "") + ">全部启用通道 + 邮件</option>";
+  h += "<option value=\"" + String((int)RULE_TARGET_EMAIL) + "\"" + String(current == RULE_TARGET_EMAIL ? " selected" : "") + ">仅邮件</option>";
+  for (int i = 0; i < MAX_PUSH_CHANNELS; i++) {
+    String label = "通道 " + String(i + 1);
+    if (config.pushChannels[i].name.length() > 0) {
+      label += " · " + htmlEscape(config.pushChannels[i].name);
+    }
+    h += "<option value=\"" + String(i) + "\"" + String(current == i ? " selected" : "") + ">" + label + "</option>";
+  }
+  return h;
+}
+
+static String buildRuleCard(int i) {
+  const ForwardRule& r = config.rules[i];
+  String idx = String(i);
+  String checked = r.enabled ? " checked" : "";
+  String disabledClass = r.enabled ? "" : " disabled";
+  String targetHidden = (r.action == RULE_ACTION_FORWARD) ? "" : " style=\"display:none;\"";
+
+  String h = "";
+  h.reserve(1800);
+  h += "<div class=\"rule-card" + disabledClass + "\" id=\"rule" + idx + "\">";
+  h += "<div class=\"push-channel-header\">";
+  h += "<input type=\"checkbox\" name=\"rule" + idx + "en\" id=\"rule" + idx + "en\" onchange=\"toggleRule(" + idx + ")\"" + checked + ">";
+  h += "<label for=\"rule" + idx + "en\">规则 " + String(i + 1) + "</label>";
+  h += "<span style=\"margin-left:auto;display:flex;gap:6px;\">";
+  h += "<button type=\"button\" class=\"btn btn-secondary btn-sm\" onclick=\"moveRule(" + idx + ",-1)\" title=\"上移\">↑</button>";
+  h += "<button type=\"button\" class=\"btn btn-secondary btn-sm\" onclick=\"moveRule(" + idx + ",1)\" title=\"下移\">↓</button>";
+  h += "</span>";
+  h += "</div>";
+
+  h += "<div class=\"push-channel-body\">";
+  h += "<div class=\"form-group\"><label>名称</label>";
+  h += "<input type=\"text\" name=\"rule" + idx + "name\" id=\"rule" + idx + "name\" maxlength=\"" + String(RULE_NAME_MAX) + "\" value=\"" + htmlEscape(String(r.name)) + "\" placeholder=\"例如：银行验证码\"></div>";
+
+  h += "<div class=\"form-group\"><label>发送者关键字</label>";
+  h += "<input type=\"text\" name=\"rule" + idx + "sender\" id=\"rule" + idx + "sender\" maxlength=\"" + String(RULE_SENDER_MAX) + "\" value=\"" + htmlEscape(String(r.sender)) + "\" placeholder=\"留空表示不限制发送者\"></div>";
+
+  h += "<div class=\"form-group\"><label>内容关键字</label>";
+  h += "<textarea name=\"rule" + idx + "text\" id=\"rule" + idx + "text\" rows=\"2\" maxlength=\"" + String(RULE_TEXT_MAX) + "\" placeholder=\"每行一个关键字，任一命中即可；留空表示不限制内容\">" + htmlEscape(String(r.text)) + "</textarea></div>";
+
+  h += "<div class=\"form-row\">";
+  h += "<div class=\"form-group\"><label>命中后动作</label>";
+  h += "<select name=\"rule" + idx + "act\" id=\"rule" + idx + "act\" onchange=\"updateRuleAction(" + idx + ")\">" + buildActionOptions(r.action) + "</select></div>";
+  h += "<div class=\"form-group\" id=\"rule" + idx + "tgtGroup\"" + targetHidden + "><label>目标</label>";
+  h += "<select name=\"rule" + idx + "tgt\" id=\"rule" + idx + "tgt\">" + buildTargetOptions(r.target) + "</select></div>";
+  h += "</div>";
+
+  h += "</div></div>";
+  return h;
+}
+
+// 规则面板约 20 KB。整块拼好再塞进 44 KB 的页面需要一次性拿到 64 KB 连续堆，
+// ESP32-C3 上拿不到，String::replace 会静默失败、页面里留下 %RULES_PANEL% 原文。
+// 因此这里改成流式发送：每张卡片单独构造、发送、释放，峰值只有一张卡片的体积。
+static void sendRulesPanelChunked() {
+  String h = "";
+  h.reserve(1600);
+  h += "<form action=\"/save\" method=\"POST\" id=\"mainFormRules\">";
+
+  h += "<div class=\"card\"><div class=\"card-header\">🛟 兜底动作</div><div class=\"card-body\">";
+  h += "<p class=\"form-hint\" style=\"margin-bottom:12px;\">没有任何规则命中时执行的动作。默认发送到全部启用通道 + 邮件，与未配置规则时的行为一致。</p>";
+  h += "<div class=\"form-row\">";
+  h += "<div class=\"form-group\"><label class=\"form-label\">动作</label>";
+  h += "<select class=\"form-input\" name=\"fbAct\" id=\"fbAct\" onchange=\"updateFallbackAction()\">" + buildActionOptions(config.fallbackAction) + "</select></div>";
+  h += "<div class=\"form-group\" id=\"fbTgtGroup\"" + String(config.fallbackAction == RULE_ACTION_FORWARD ? "" : " style=\"display:none;\"") + ">";
+  h += "<label class=\"form-label\">目标</label>";
+  h += "<select class=\"form-input\" name=\"fbTgt\" id=\"fbTgt\">" + buildTargetOptions(config.fallbackTarget) + "</select></div>";
+  h += "</div></div></div>";
+
+  h += "<div class=\"card\"><div class=\"card-header\">📋 规则列表</div><div class=\"card-body\">";
+  server.sendContent(h);
+
+  for (int i = 0; i < MAX_FORWARD_RULES; i++) {
+    server.sendContent(buildRuleCard(i));
+  }
+
+  String tail = "";
+  tail.reserve(700);
+  tail += "<p class=\"form-hint\">按从上到下的顺序匹配，首个命中的规则生效。勾选左侧复选框的规则才会参与匹配；发送者与内容同时填写时需要同时满足，两个都留空的规则不会命中。</p>";
+  tail += "</div></div>";
+  tail += "<button type=\"submit\" class=\"btn btn-primary btn-block btn-save\">保存规则</button>";
+  tail += "</form>";
+  server.sendContent(tail);
 }
 
 // 处理配置页面请求
@@ -172,12 +312,40 @@ void handleRoot() {
     channelsHtml += "</div></div>";
   }
   html.replace("%PUSH_CHANNELS%", channelsHtml);
+
+  // 概览统计
+  int ruleCount = 0;
+  for (int i = 0; i < MAX_FORWARD_RULES; i++) {
+    if (config.rules[i].enabled) ruleCount++;
+  }
+  html.replace("%RULE_COUNT%", String(ruleCount));
+  String fallbackLabel = ruleActionLabel(config.fallbackAction);
+  if (config.fallbackAction == RULE_ACTION_FORWARD) {
+    fallbackLabel += " → " + ruleTargetLabel(config.fallbackTarget);
+  }
+  html.replace("%FALLBACK_LABEL%", fallbackLabel);
   
   // 禁用缓存：固件更新后确保浏览器拉取新版页面，避免旧版 UI 与新固件不匹配
   server.sendHeader("Cache-Control", "no-cache, no-store, must-revalidate");
   server.sendHeader("Pragma", "no-cache");
   server.sendHeader("Expires", "0");
-  server.send(200, "text/html", html);
+
+  // 规则面板约 20 KB，整块 replace 需要 64 KB 连续堆，实测分配失败后 String::replace
+  // 会静默放弃。这里把页面按占位符切成两段，中间流式发送规则面板，峰值只有一张卡片。
+  static const char* rulesMarker = "%RULES_PANEL%";
+  int rulesPos = html.indexOf(rulesMarker);
+  if (rulesPos < 0) {
+    server.send(200, "text/html", html);
+    return;
+  }
+
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server.send(200, "text/html", "");
+  server.sendContent(html.c_str(), rulesPos);
+  sendRulesPanelChunked();
+  int tailStart = rulesPos + strlen(rulesMarker);
+  server.sendContent(html.c_str() + tailStart, html.length() - tailStart);
+  server.sendContent("");
 }
 
 // 处理工具箱页面请求 — 已整合到主页，直接返回主页
@@ -929,6 +1097,46 @@ void handleSave() {
     }
   }
   
+  // 转发规则：规则表单整体提交，只要存在规则字段就整体更新
+  if (server.hasArg("rule0sender") || server.hasArg("rule0en") || server.hasArg("rule0text")) {
+    for (int i = 0; i < MAX_FORWARD_RULES; i++) {
+      String p = "rule" + String(i);
+      ForwardRule& r = config.rules[i];
+
+      r.enabled = server.arg(p + "en") == "on";
+      copyBounded(r.name, sizeof(r.name), server.arg(p + "name"));
+      copyBounded(r.sender, sizeof(r.sender), server.arg(p + "sender"));
+      copyBounded(r.text, sizeof(r.text), server.arg(p + "text"));
+      trimChars(r.sender);
+      trimChars(r.text);
+
+      int act = server.arg(p + "act").toInt();
+      r.action = (act == RULE_ACTION_DROP || act == RULE_ACTION_DROP_LOG)
+                   ? (RuleAction)act : RULE_ACTION_FORWARD;
+
+      int tgt = server.arg(p + "tgt").toInt();
+      if (tgt < RULE_TARGET_ALL || tgt >= MAX_PUSH_CHANNELS) tgt = RULE_TARGET_ALL;
+      r.target = (int8_t)tgt;
+
+      if (r.name[0] == 0) {
+        snprintf(r.name, sizeof(r.name), "规则 %d", i + 1);
+      }
+      if (r.enabled && r.sender[0] == 0 && r.text[0] == 0) {
+        logCaptureF("⚠️ 规则 %d 未填写任何匹配条件，已忽略\n", i + 1);
+      }
+    }
+  }
+
+  // 兜底动作
+  if (server.hasArg("fbAct")) {
+    int act = server.arg("fbAct").toInt();
+    config.fallbackAction = (act == RULE_ACTION_DROP || act == RULE_ACTION_DROP_LOG)
+                              ? (RuleAction)act : RULE_ACTION_FORWARD;
+    int tgt = server.arg("fbTgt").toInt();
+    if (tgt < RULE_TARGET_ALL || tgt >= MAX_PUSH_CHANNELS) tgt = RULE_TARGET_ALL;
+    config.fallbackTarget = (int8_t)tgt;
+  }
+
   saveConfig();
   configValid = isConfigValid();
   if (plmnChanged) {
@@ -1146,4 +1354,27 @@ void handleSystem() {
   } else {
     server.send(200, "application/json", "{\"success\":false,\"message\":\"未知操作\"}");
   }
+}
+
+// 规则测试：使用与真实短信完全相同的匹配逻辑，不发送任何通知
+void handleRuleTest() {
+  if (!checkAuth()) return;
+
+  String sender = server.arg("sender");
+  String content = server.arg("content");
+  RuleDecision d = evaluateRules(sender.c_str(), content.c_str(), false);
+
+  String json = "{";
+  json += "\"matched\":" + String(d.ruleIndex >= 0 ? "true" : "false") + ",";
+  json += "\"ruleIndex\":" + String(d.ruleIndex) + ",";
+  json += "\"ruleName\":\"" + jsonEscape(d.ruleIndex >= 0 ? String(config.rules[d.ruleIndex].name) : String("")) + "\",";
+  json += "\"action\":" + String((int)d.action) + ",";
+  json += "\"actionLabel\":\"" + ruleActionLabel(d.action) + "\",";
+  json += "\"target\":" + String((int)d.target) + ",";
+  json += "\"targetLabel\":\"" + jsonEscape(ruleTargetLabel(d.target)) + "\",";
+  json += "\"targetFellBack\":" + String(d.targetFellBack ? "true" : "false");
+  json += "}";
+
+  server.sendHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+  server.send(200, "application/json", json);
 }

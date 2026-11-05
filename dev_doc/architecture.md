@@ -65,9 +65,14 @@ findOrCreateConcatSlot()    │
            ├── isAdmin()? → processAdminCommand()
            │                  ├── "SMS:号码:内容" → sendSMS()
            │                  └── "RESET" → resetModule() + ESP.restart()
-           ├── sendSMSToServer()     [push.cpp]
-           │     └── sendToChannel() × N
-           └── sendEmailNotification()  [push.cpp]
+           ├── evaluateRules()      [rules.cpp] 首个命中生效，未命中走兜底
+           │     ├── 丢弃 → 只记日志，不发送
+           │     ├── 丢弃并记录 → 日志含发送者与内容
+           │     └── 转发 → sendSmsToTarget(target)
+           │           ├── 邮件 → sendEmailNotification()
+           │           ├── 通道 N → sendToChannel()
+           │           └── 全部 → sendSMSToServer() + 邮件
+           └── 目标通道不可用时回落到"全部启用通道 + 邮件"
 ```
 
 ### HTTP 请求流程
@@ -86,7 +91,7 @@ checkAuth()               [web_handlers.cpp]
     │  密码: config.webPass
     ▼
 路由分发:
-    GET  /         → handleRoot()        SPA 主页 (HTML 模板变量替换，含 10 个面板)
+    GET  /         → handleRoot()        SPA 主页 (HTML 模板变量替换，含 11 个面板)
     GET  /tools    → handleRoot()        兼容旧链接，返回同一 SPA 页面
     GET  /sms      → handleRoot()        兼容旧链接，返回同一 SPA 页面
     POST /save     → handleSave()        保存配置 → saveConfig() → 发邮件
@@ -96,6 +101,7 @@ checkAuth()               [web_handlers.cpp]
     GET  /flight   → handleFlightMode()  AT+CFUN 查询/切换飞行模式
     GET  /at       → handleATCommand()   透传 AT 指令到模组
     GET  /log      → handleLog()         返回环形缓冲区日志 (JSON 数组)
+    GET  /ruletest → handleRuleTest()    规则测试：匹配发送者+内容，返回命中规则与动作
     GET  /modem    → handleModem()       模组重启/信号/运营商/IMEI
     GET  /wifi     → handleWifi()        WiFi 重启
     GET  /system   → handleSystem()      整机重启 (ESP.restart)

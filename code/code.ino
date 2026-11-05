@@ -89,6 +89,7 @@ void setup() {
   server.on("/flight", handleFlightMode);
   server.on("/at", handleATCommand);
   server.on("/log", handleLog);
+  server.on("/ruletest", handleRuleTest);
   server.on("/modem", handleModem);
   server.on("/wifi", handleWifi);
   server.on("/system", handleSystem);

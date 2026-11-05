@@ -164,6 +164,18 @@
 
 ---
 
+### `void sendSmsToTarget(int8_t target, const char* sender, const char* message, const char* timestamp)`
+**规则引擎的发送出口**，按目标分发:
+| target | 行为 |
+|---|---|
+| `RULE_TARGET_EMAIL` (-1) | 仅调用 `sendSmsEmail()` |
+| `0..4` | 通道有效 → `sendToChannel()`；无效 → 回落 |
+| `RULE_TARGET_ALL` (-2) 及其他 | `sendSMSToServer()` + `sendSmsEmail()` |
+
+`sendSmsEmail()` 构建的邮件标题/正文与旧版保持一致，规则化改造后邮件内容格式未变。
+
+---
+
 ### `void sendSMSToServer(const char* sender, const char* message, const char* timestamp)`
 **行为**:
 1. 检查 WiFi 连接
@@ -294,10 +306,28 @@ HMAC-SHA256(timestamp + "\n" + secret, secret) → Base64 → URLEncode
 
 ### `void processSmsContent(const char* sender, const char* text, const char* timestamp)`
 **处理顺序**:
-1. `isInNumberBlackList()` → 忽略
-2. `isAdmin()` + 命令格式检测 → `processAdminCommand()` → 不再发普通通知
-3. `sendSMSToServer()` — 推送所有启用的通道
-4. `sendEmailNotification()` — 邮件通知
+1. `isInNumberBlackList()` → 忽略（规则无法覆盖）
+2. `isAdmin()` + 命令格式检测 → `processAdminCommand()` → 不再走规则
+3. `evaluateRules()` — 首个命中生效，未命中走兜底
+4. 按动作执行：丢弃 / 丢弃并记录 / `sendSmsToTarget(target)`
+
+**日志**: 每次判定输出一行，例如 `➡ 规则 2「银行」→ 通道 1 · 钉钉` 或 `🗑 已丢弃（兜底）`。
+
+---
+
+## 模块: rules.cpp — 转发规则
+
+### `RuleDecision evaluateRules(const char* sender, const char* text, bool verbose)`
+按顺序遍历 `config.rules[0..9]`，首个 `ruleMatches()` 为真的规则生效；全部未命中则取 `config.fallbackAction/fallbackTarget`。若最终动作是转发但目标不可用（通道被禁用、邮件未配置），回落为 `RULE_TARGET_ALL` 并置 `targetFellBack`。`verbose=false` 时不写日志（供 `/ruletest` 使用）。
+
+### `bool ruleMatches(const ForwardRule& rule, const String& rawSender, const String& text)`
+两个字段都是子串匹配（`containsIgnoreCase`，仅折叠 ASCII 大小写）；同时填写取 AND；两个都为空返回 false；`text` 按 `\n` 拆分，任一关键字命中即满足。
+
+### `String normalizePhone(const String& number)`
+去除首尾空白与 `+86` 前缀。黑名单、管理员判定、规则匹配共用同一套号码归一化。
+
+### `String ruleActionLabel(RuleAction)` / `String ruleTargetLabel(int8_t)` / `bool ruleTargetAvailable(int8_t)`
+UI 与日志使用的文案/可用性判定。
 
 ---
 
@@ -380,6 +410,19 @@ HTTP Basic Authentication，账号密码来自 `config.webUser` / `config.webPas
 
 ### `void handleSave()`
 解析 POST 表单 → 写入 `config` → `saveConfig()` → 重新校验 → 发送通知邮件 → 返回成功页面（3 秒跳转）。
+
+**转发规则表单**: 只要请求里存在 `rule0sender` / `rule0en` / `rule0text` 之一，就整体覆盖 10 条规则（`ruleNen/name/sender/text/act/tgt`）；`fbAct` / `fbTgt` 更新兜底。字段按 UTF-8 边界截断到 `RULE_*_MAX`，空名称自动补成"规则 N"。
+
+---
+
+### `void handleRuleTest()`
+`GET /ruletest?sender=..&content=..` → 调用 `evaluateRules(..., false)`，返回:
+
+```json
+{"matched":true,"ruleIndex":1,"ruleName":"银行","action":0,"actionLabel":"转发","target":-1,"targetLabel":"邮件","targetFellBack":false}
+```
+
+只做判定，不发送任何通知，也不写日志。
 
 ---
 

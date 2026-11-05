@@ -32,6 +32,33 @@ struct PushChannel {
   String customBody;      // 自定义请求体模板（使用 {sender} {message} {timestamp} 占位符）
 };
 
+// 转发规则：命中后的动作
+enum RuleAction {
+  RULE_ACTION_FORWARD = 0,   // 转发到目标
+  RULE_ACTION_DROP = 1,      // 丢弃（日志只记一行，不含内容）
+  RULE_ACTION_DROP_LOG = 2   // 丢弃并记录（日志包含发送者与内容）
+};
+
+// 规则目标编码：0..MAX_PUSH_CHANNELS-1 为推送通道槽位，负值为特殊目标
+#define RULE_TARGET_EMAIL (-1)  // 仅邮件通道
+#define RULE_TARGET_ALL   (-2)  // 全部启用通道 + 邮件
+
+// 规则数量与字段长度上限（写入 NVS 前会截断，UTF-8 安全）
+#define MAX_FORWARD_RULES 10
+#define RULE_NAME_MAX 16
+#define RULE_SENDER_MAX 32
+#define RULE_TEXT_MAX 128
+
+// 单条转发规则：两个匹配字段都是子串匹配（ASCII 忽略大小写），同时填写时取 AND
+struct ForwardRule {
+  RuleAction action;                  // 命中后的动作
+  bool enabled;                       // 是否参与匹配
+  int8_t target;                      // 仅 action == RULE_ACTION_FORWARD 时有效
+  char name[RULE_NAME_MAX + 1];       // 显示名称
+  char sender[RULE_SENDER_MAX + 1];   // 发送者关键字，留空表示不限制
+  char text[RULE_TEXT_MAX + 1];       // 内容关键字，换行分隔多个词，任一命中即可
+};
+
 // 配置参数结构体
 struct Config {
   String smtpServer;
@@ -45,6 +72,9 @@ struct Config {
   String webPass;      // Web管理密码
   String numberBlackList;  // 号码黑名单（换行符分隔）
   String operatorPlmn; // 首选/Fallback 运营商PLMN代码（如 44010，留空为自动）
+  ForwardRule rules[MAX_FORWARD_RULES];  // 有序转发规则，首个命中生效
+  RuleAction fallbackAction;             // 兜底动作（无规则命中时）
+  int8_t fallbackTarget;                 // 兜底目标
 };
 
 // 默认Web管理账号密码

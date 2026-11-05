@@ -137,6 +137,13 @@ const char* htmlPage = R"rawliteral(
     .push-channel-body textarea { resize: vertical; min-height: 60px; line-height: 1.5; }
     .push-type-hint { font-size: 11px; color: var(--body); margin-top: 4px; padding: 8px 12px; background: var(--canvas-soft-2); border-radius: var(--radius-sm); font-family: 'SF Mono','Cascadia Code','JetBrains Mono','Consolas',monospace; line-height: 1.5; }
 
+    /* Forward Rule */
+    .rule-card { border: 1px solid var(--hairline); border-radius: var(--radius-md); padding: 14px; margin-bottom: 10px; background: var(--canvas-soft); }
+    .rule-card:hover { border-color: var(--hairline-strong); }
+    .rule-card .push-channel-body { display: block; }
+    .rule-card .push-channel-header { margin-bottom: 10px; }
+    .rule-card.disabled { opacity: 0.55; }
+
     /* Result Boxes */
     .result-box { margin-top: 12px; padding: 10px 14px; border-radius: var(--radius-sm); display: none; font-size: 12px; line-height: 1.5; }
     .result-success { background: #e8f5e9; color: #2e7d32; display: block; }
@@ -198,6 +205,7 @@ const char* htmlPage = R"rawliteral(
       <a data-panel="account"><span class="ico">🔐</span> <span>账号管理</span></a>
       <a data-panel="email"><span class="ico">📧</span> <span>邮件通知</span></a>
       <a data-panel="push"><span class="ico">🔗</span> <span>推送通道</span></a>
+      <a data-panel="rules"><span class="ico">🛡</span> <span>转发规则</span></a>
       <a data-panel="admin"><span class="ico">👤</span> <span>管理员 &amp; 黑名单</span></a>
       <a data-panel="carrier"><span class="ico">📶</span> <span>运营商设置</span></a>
       <div class="sidebar-divider"></div>
@@ -238,6 +246,7 @@ const char* htmlPage = R"rawliteral(
             <tr><td>模组状态</td><td id="cfgModem">%MODEM_CHECK%</td></tr>
             <tr><td>邮件通知</td><td id="cfgEmail">%SMTP_CHECK%</td></tr>
             <tr><td>推送通道</td><td id="cfgPush">%PUSH_COUNT% 个已启用</td></tr>
+            <tr><td>转发规则</td><td id="cfgRules">%RULE_COUNT% 条已启用 · 兜底: %FALLBACK_LABEL%</td></tr>
             <tr><td>管理员号码</td><td>%ADMIN_PHONE%</td></tr>
           </table>
         </div>
@@ -307,6 +316,25 @@ const char* htmlPage = R"rawliteral(
       </div>
       <button type="submit" class="btn btn-primary btn-block btn-save">保存配置</button>
       </form>
+    </div>
+
+    <!-- ===== Forward Rules ===== -->
+    <div class="panel" id="panel-rules">
+      <h1 class="page-title">转发规则</h1>
+      <p class="page-subtitle">按顺序匹配，首个命中的规则生效；发送者与内容关键字同时填写时需要同时满足</p>
+      %RULES_PANEL%
+      <div class="card">
+        <div class="card-header">🧪 规则测试</div>
+        <div class="card-body">
+          <div class="form-row">
+            <div class="form-group"><label class="form-label">发送者</label><input class="form-input" type="text" id="testSender" placeholder="+8613800138000"></div>
+            <div class="form-group"><label class="form-label">短信内容</label><input class="form-input" type="text" id="testContent" placeholder="您的验证码是 123456"></div>
+          </div>
+          <button type="button" class="btn btn-secondary" onclick="testRule()">测试匹配</button>
+          <div class="result-box" id="ruleTestResult"></div>
+          <p class="form-hint">使用与真实短信完全相同的匹配逻辑，只做判定，不会真的发送通知</p>
+        </div>
+      </div>
     </div>
 
     <!-- ===== Admin & Blacklist ===== -->
@@ -544,6 +572,59 @@ const char* htmlPage = R"rawliteral(
     document.addEventListener('DOMContentLoaded', function() {
       for (var i = 0; i < 5; i++) { toggleChannel(i); updateTypeHint(i); }
     });
+
+    // ---- Forward Rules ----
+    function toggleRule(idx) {
+      var cb = document.getElementById('rule' + idx + 'en');
+      var card = document.getElementById('rule' + idx);
+      if (cb.checked) card.classList.remove('disabled'); else card.classList.add('disabled');
+    }
+    function updateRuleAction(idx) {
+      var act = document.getElementById('rule' + idx + 'act').value;
+      document.getElementById('rule' + idx + 'tgtGroup').style.display = (act === '0') ? 'block' : 'none';
+    }
+    function updateFallbackAction() {
+      var act = document.getElementById('fbAct').value;
+      document.getElementById('fbTgtGroup').style.display = (act === '0') ? 'block' : 'none';
+    }
+    function moveRule(i, dir) {
+      var j = i + dir;
+      var total = document.querySelectorAll('.rule-card').length;
+      if (j < 0 || j >= total) return;
+      var fields = ['en', 'name', 'sender', 'text', 'act', 'tgt'];
+      fields.forEach(function(f) {
+        var a = document.getElementById('rule' + i + f);
+        var b = document.getElementById('rule' + j + f);
+        if (!a || !b) return;
+        if (a.type === 'checkbox') {
+          var t = a.checked; a.checked = b.checked; b.checked = t;
+        } else {
+          var v = a.value; a.value = b.value; b.value = v;
+        }
+      });
+      document.getElementById('mainFormRules').submit();
+    }
+    function testRule() {
+      var s = document.getElementById('testSender').value;
+      var c = document.getElementById('testContent').value;
+      var r = document.getElementById('ruleTestResult');
+      r.className = 'result-box result-loading';
+      r.textContent = '测试中...';
+      fetch('/ruletest?sender=' + encodeURIComponent(s) + '&content=' + encodeURIComponent(c))
+        .then(function(rr) { return rr.json(); })
+        .then(function(d) {
+          var who = d.matched
+            ? ('命中规则 ' + (d.ruleIndex + 1) + (d.ruleName ? '「' + d.ruleName + '」' : ''))
+            : '未命中任何规则，走兜底';
+          var act = d.actionLabel + (d.action === 0 ? ' → ' + d.targetLabel : '');
+          r.className = 'result-box result-info';
+          r.textContent = who + '：' + act + (d.targetFellBack ? '（目标通道不可用，已回落到全部启用通道）' : '');
+        })
+        .catch(function(e) {
+          r.className = 'result-box result-error';
+          r.textContent = '请求失败: ' + e;
+        });
+    }
 
     // ---- Send SMS ----
     function updateCount(el) { document.getElementById('charCount').textContent = el.value.length; }

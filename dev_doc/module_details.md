@@ -113,11 +113,22 @@ checkSerial1URC();             // 5. 检查模组URC(短信上报)
 
 所有可持久化配置的容器，通过 `saveConfig()/loadConfig()` 与 NVS 同步。
 
+### RuleAction / ForwardRule — 转发规则
+
+- `RuleAction` — `RULE_ACTION_FORWARD`(0) 转发、`RULE_ACTION_DROP`(1) 丢弃、`RULE_ACTION_DROP_LOG`(2) 丢弃并记录。
+- `ForwardRule` — `enabled` 开关、`action` 动作、`target` 目标、`name`/`sender`/`text` 三个定长字符数组（UTF-8 安全截断）。
+- 目标编码：`0..4` 为推送通道槽位，`RULE_TARGET_EMAIL`(-1) 仅邮件，`RULE_TARGET_ALL`(-2) 全部启用通道 + 邮件。
+- 匹配语义：`sender` 与 `text` 都是子串匹配（ASCII 忽略大小写），同时填写取 AND，都留空则永不命中；`text` 内换行分隔多个关键字，任一命中即可（OR）。
+
 ### 常量
 
 | 常量 | 值 | 说明 |
 |---|---|---|
 | `MAX_PUSH_CHANNELS` | 5 | 推送通道数量上限 |
+| `MAX_FORWARD_RULES` | 10 | 转发规则数量上限 |
+| `RULE_NAME_MAX` | 16 | 规则名称长度上限 |
+| `RULE_SENDER_MAX` | 32 | 发送者关键字长度上限 |
+| `RULE_TEXT_MAX` | 128 | 内容关键字总长度上限 |
 | `MAX_CONCAT_PARTS` | 10 | 长短信最大分段数 |
 | `CONCAT_TIMEOUT_MS` | 30000 | 长短信等待超时(ms) |
 | `MAX_CONCAT_MESSAGES` | 5 | 同时缓存的长短信组数 |
@@ -173,6 +184,15 @@ Namespace: "sms_config"
 ├── push0k2     (String)
 ├── push0body   (String)
 ├── push1en ... (同上 × 4)
+├── rule0en    (Bool)
+├── rule0act   (UChar)
+├── rule0tgt   (Char, 默认 -2 全部)
+├── rule0name  (String)
+├── rule0sender(String)
+├── rule0text  (String)
+├── rule1en ... (同上 × 9)
+├── fbAct      (UChar, 兜底动作，默认 0 转发)
+├── fbTgt      (Char, 兜底目标，默认 -2 全部)
 └── ...
 ```
 
@@ -242,6 +262,18 @@ ESP32                         模组
 
 ## push.h / push.cpp — 推送服务
 
+### 按规则目标发送
+
+`sendSmsToTarget(target, sender, message, timestamp)` 是规则引擎的出口：
+
+```
+target == RULE_TARGET_EMAIL(-1) → 仅发邮件
+target == 0..4                  → 校验通道有效后 sendToChannel()；无效则回落
+其他（含 RULE_TARGET_ALL -2）    → sendSMSToServer() + 邮件
+```
+
+邮件正文格式与旧版保持一致（`短信{sender},{text}` / `来自：…，时间：…，内容：…`），由 `sendSmsEmail()` 统一构建。
+
 ### 推送通道执行流程
 
 ```
@@ -308,6 +340,38 @@ smtp.send(msg);
 - **添加新推送通道**: 在 `PushType` 加枚举 → `isPushChannelValid()` 加校验 → `sendToChannel()` 加 case → Web UI 加选项
 - **修改钉钉/飞书签名逻辑**: 编辑 `dingtalkSign()` 或 `sendToChannel()` 中 FEISHU case
 - **更换 SMTP 库**: 只需修改 `sendEmailNotification()` 函数
+
+---
+
+## rules.h / rules.cpp — 转发规则
+
+**依赖**: config.h（通道有效性校验）、web_handlers.h（日志）
+
+### 求值流程
+
+```
+evaluateRules(sender, text, verbose)
+  │  text.trim()
+  ├─ 依次遍历 config.rules[0..9]
+  │    ├─ 跳过 !enabled
+  │    ├─ ruleMatches()  → 首个命中即锁定，break
+  │    └─ 记录 ruleIndex / action / target
+  ├─ 无命中 → 使用 config.fallbackAction / fallbackTarget
+  └─ action == FORWARD 且 ruleTargetAvailable(target) == false
+       → target = RULE_TARGET_ALL，targetFellBack = true（verbose 时写日志）
+```
+
+### 匹配算法
+
+- `normalizePhone()` 去掉 `+86` 前缀，黑名单、管理员判定、规则匹配共用。
+- `containsIgnoreCase()` 逐字节比较，仅折叠 ASCII 大小写；UTF-8 中文按字节精确匹配。
+- 内容字段按 `\n` 切分为多个关键字（浏览器提交的 `\r` 由 `trim` 去掉），任一命中即满足。
+- 两个字段都为空 → 永不命中，避免一条空规则吞掉全部短信。
+
+### 修改指南
+
+- **增加匹配方式**（如正则/前缀）：扩展 `ForwardRule` 字段 → `ruleMatches()` → Web UI 下拉框；注意 flash 预算（见 `docs/adr/0001`）。
+- **增加动作类型**：扩展 `RuleAction` → `evaluateRules()` 分支 → `processSmsContent()` → `buildActionOptions()`。
 
 ---
 
@@ -396,7 +460,7 @@ checkSerial1URC() 循环:
 
 | 方法 | 路径 | 处理函数 | Auth | 说明 |
 |---|---|---|---|---|
-| GET | `/` | `handleRoot()` | ✓ | SPA 主页（含 10 个面板） |
+| GET | `/` | `handleRoot()` | ✓ | SPA 主页（含 11 个面板） |
 | GET | `/tools` | `handleRoot()` | ✓ | 旧链接兼容，返回同一 SPA 页面 |
 | GET | `/sms` | `handleRoot()` | ✓ | 旧链接兼容，返回同一 SPA 页面 |
 | POST | `/save` | `handleSave()` | ✓ | 保存配置 |
@@ -406,6 +470,7 @@ checkSerial1URC() 循环:
 | GET | `/flight` | `handleFlightMode()` | ✓ | 飞行模式控制 |
 | GET | `/at` | `handleATCommand()` | ✓ | AT 指令调试 |
 | GET | `/log` | `handleLog()` | ✓ | 系统日志（JSON 数组） |
+| GET | `/ruletest` | `handleRuleTest()` | ✓ | 规则测试（sender/content → 命中规则与动作） |
 
 ### 日志环形缓冲区
 
@@ -434,6 +499,8 @@ SPA 页面中的 `%PLACEHOLDER%` 在 `handleRoot()` 中通过 `html.replace()` �
 | `%ADMIN_PHONE%` | `config.adminPhone` |
 | `%NUMBER_BLACK_LIST%` | `config.numberBlackList` |
 | `%PUSH_CHANNELS%` | 循环生成 5 个通道的 HTML 表单 |
+| `%RULES_PANEL%` | 兜底动作 + 10 条规则卡片 + 保存按钮 |
+| `%RULE_COUNT%` / `%FALLBACK_LABEL%` | 已启用规则数 / 兜底动作描述 |
 
 ### 响应格式
 
@@ -455,7 +522,7 @@ SPA 页面中的 `%PLACEHOLDER%` 在 `handleRoot()` 中通过 `html.replace()` �
 
 ### 内容说明
 
-**单页应用 (SPA)**：整个项目仅一个 HTML 常量 `htmlPage`（约 500 行），包含 10 个面板：
+**单页应用 (SPA)**：整个项目仅一个 HTML 常量 `htmlPage`，包含 11 个面板：
 
 | 面板 ID | 名称 | 功能 |
 |---|---|---|
@@ -463,6 +530,7 @@ SPA 页面中的 `%PLACEHOLDER%` 在 `handleRoot()` 中通过 `html.replace()` �
 | `panel-account` | 账号管理 | 修改 Web 登录密码 |
 | `panel-email` | 邮件通知 | SMTP 邮件配置 |
 | `panel-push` | 推送通道 | 5 个推送通道配置 |
+| `panel-rules` | 转发规则 | 兜底动作 + 10 条规则 + 规则测试 |
 | `panel-admin` | 管理员 & 黑名单 | 管理员号码 + 号码黑名单 |
 | `panel-sendsms` | 发送短信 | Web 端发送短信 |
 | `panel-diagnose` | 模组诊断 | ATI/信号/SIM/网络查询 |

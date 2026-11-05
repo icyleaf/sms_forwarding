@@ -149,6 +149,15 @@ static bool isBodySuccess(const PushChannel& channel, const String& resp) {
 }
 
 // 带重试地执行单个通道的 HTTP 请求（最多 3 次，失败后退避重试）
+// 响应体可能很长（HTML 错误页等），日志只保留前 300 字节，按 UTF-8 边界截断
+static String briefBody(const String& body) {
+  const unsigned int limit = 300;
+  if (body.length() <= limit) return body;
+  unsigned int n = limit;
+  while (n > 0 && ((unsigned char)body.charAt(n) & 0xC0) == 0x80) n--;
+  return body.substring(0, n) + "…";
+}
+
 static bool executeChannelRequest(const PushChannel& channel, const String& url,
                                   bool isGet, const String& contentType, const String& body,
                                   const String& channelName) {
@@ -170,17 +179,17 @@ static bool executeChannelRequest(const PushChannel& channel, const String& url,
     } else {
       logCaptureF("[%s] 响应码: %d\n", channelName.c_str(), httpCode);
       bool httpOk = (httpCode >= 200 && httpCode < 300);
-      String resp = "";
-      if (httpOk) resp = http.getString();
+      // 失败时也读取响应体：Discord/飞书等会在 4xx 里给出具体原因（如 Invalid JSON）
+      String resp = http.getString();
 
       if (httpOk && isBodySuccess(channel, resp)) {
         logCaptureF("[%s] 推送成功（第 %d/%d 次尝试）\n", channelName.c_str(), attempt, MAX_ATTEMPTS);
-        if (resp.length() > 0) logCaptureLn(String("响应: " + resp));
+        if (resp.length() > 0) logCaptureLn(String("响应: ") + briefBody(resp));
         http.end();
         return true;
       }
 
-      if (resp.length() > 0) logCaptureLn(String("响应: " + resp));
+      if (resp.length() > 0) logCaptureLn(String("响应: ") + briefBody(resp));
 
       // 明确的 4xx 客户端错误（除 429 限流）多为配置问题，重试无意义
       if (httpCode >= 400 && httpCode < 500 && httpCode != 429) {

@@ -207,6 +207,12 @@ static void test_rules_sender_and_text_and_logic(void)
     ASSERT_BOOL_EQ(false, rules_match_one(&r, "+8610086", "账单提醒"));
     /* 只满足内容不满足发送者 */
     ASSERT_BOOL_EQ(false, rules_match_one(&r, "95533", "短信验证码 1234"));
+
+    /* 仅填写发送者单字段 */
+    forward_rule_t sender_only = { .enabled = true, .action = RULE_ACTION_DROP, .target = RULE_TARGET_ALL };
+    snprintf(sender_only.sender, sizeof(sender_only.sender), "95533");
+    ASSERT_BOOL_EQ(true, rules_match_one(&sender_only, "+8695533", "任意内容"));
+    ASSERT_BOOL_EQ(false, rules_match_one(&sender_only, "10086", "任意内容"));
 }
 
 static void test_rules_utf8_and_multiline_or(void)
@@ -254,6 +260,13 @@ static void test_rules_order_disabled_and_actions(void)
                        RULE_TARGET_ALL, 20, "95555", "招商银行消费提醒", NULL, NULL);
     ASSERT_INT_EQ(2, d.rule_index);
     ASSERT_INT_EQ(RULE_ACTION_DROP_LOG, d.action);
+
+    /* 规则 0 开启后，规则 0 的 DROP 首个命中生效 */
+    rules[0].enabled = true;
+    d = rules_evaluate(rules, FORWARD_RULE_MAX, RULE_ACTION_FORWARD,
+                       RULE_TARGET_ALL, 20, "95555", "招商银行消费提醒", NULL, NULL);
+    ASSERT_INT_EQ(0, d.rule_index);
+    ASSERT_INT_EQ(RULE_ACTION_DROP, d.action);
 }
 
 static void test_rules_target_out_of_range_and_unavailable_fallback(void)

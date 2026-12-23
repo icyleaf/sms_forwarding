@@ -1327,12 +1327,12 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
   }
   function ruleTargetOptions(selected){
     var opts = [
-      { v: -2, label: t('全部启用通道 + 邮件通道') },
-      { v: -1, label: t('仅邮件通道') }
+      { v: -2, label: '全部启用通道 + 邮件通道' },
+      { v: -1, label: '仅邮件通道' }
     ];
     (S.channels || []).forEach(function(ch, idx){
       var nm = ch.name ? (' · ' + ch.name) : '';
-      opts.push({ v: idx, label: t('通道') + ' ' + (idx + 1) + nm });
+      opts.push({ v: idx, label: '通道 ' + (idx + 1) + nm });
     });
     return opts.map(function(o){
       return '<option value="' + o.v + '"' + (Number(selected) === o.v ? ' selected' : '') + '>' + esc(o.label) + '</option>';
@@ -1351,11 +1351,13 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
     for (var i = 0; i < 10; i++) {
       var r = list[i] || { enabled:false, action:0, target:-2, name:'', sender:'', text:'' };
       if (r.enabled) enCount++;
+      var isOpen = r.enabled || r.name || r.sender || r.text || i === 0;
       var el = document.createElement('div');
-      el.className = 'chan';
+      el.className = isOpen ? 'chan open' : 'chan';
       el.innerHTML =
         '<div class="chan-h">' +
           '<label class="sw"><input type="checkbox" id="r' + i + 'en"' + (r.enabled ? ' checked' : '') + '><i></i></label>' +
+          '<span class="tag" id="r' + i + 'st">' + (r.enabled ? '已启用' : '已停用') + '</span>' +
           '<span class="tag">#' + (i + 1) + '</span>' +
           '<input class="name-in" id="r' + i + 'name" value="' + esc(r.name || '') + '" placeholder="规则名称（可选）" style="max-width:180px">' +
           '<select id="r' + i + 'act">' +
@@ -1364,12 +1366,22 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
             '<option value="2"' + (r.action === 2 ? ' selected' : '') + '>丢弃并记录</option>' +
           '</select>' +
           '<select id="r' + i + 'tgt" style="' + (r.action === 0 ? '' : 'display:none') + '">' + ruleTargetOptions(r.target) + '</select>' +
+          '<span class="spacer"></span><span class="chev">▾</span>' +
         '</div>' +
         '<div class="chan-b"><div class="grid two">' +
           '<div class="field"><label>发送者匹配字段</label><input id="r' + i + 'snd" value="' + esc(r.sender || '') + '" placeholder="留空不限制（自动忽略 +86 与大小写）"></div>' +
           '<div class="field"><label>内容匹配字段</label><textarea id="r' + i + 'txt" rows="2" placeholder="每行一个关键字，任一命中即可；留空不限制">' + esc(r.text || '') + '</textarea></div>' +
         '</div></div>';
       (function(idx, box){
+        box.querySelector('.chan-h').addEventListener('click', function(ev){
+          if (ev.target.closest('input,select,label,button')) return;
+          box.classList.toggle('open');
+        });
+        box.querySelector('#r' + idx + 'en').addEventListener('change', function(){
+          var st = box.querySelector('#r' + idx + 'st');
+          st.textContent = this.checked ? '已启用' : '已停用';
+          if (this.checked) box.classList.add('open');
+        });
         box.querySelector('#r' + idx + 'act').addEventListener('change', function(){
           box.querySelector('#r' + idx + 'tgt').style.display = this.value === '0' ? '' : 'none';
         });
@@ -2820,6 +2832,7 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
   /* 拼接出来的短片段：按长度从长到短替换 */
   var I18N_FRAG = [
     [' 条新日志 · 点击跳到最新', ' new logs · jump to latest'],
+    ['通道 ', 'Channel '],
     [' 已写入，正在等待重启…', ' written, waiting for reboot…'],
     [' 已写入，设备正在重启…', ' written, device is rebooting…'],
     ['，下载 ota 包后在这里上传', ', download the OTA image and upload it here'],
@@ -2908,7 +2921,9 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
   function walkI18n(root){
     if (!root) return;
     if (root.nodeType === 3) { trNode(root); return; }
-    if (root.nodeType !== 1 || I18N_SKIP[root.tagName]) return;
+    if (root.nodeType !== 1) return;
+    if (root.tagName === 'TEXTAREA') { trAttrs(root); return; }
+    if (I18N_SKIP[root.tagName]) return;
     trAttrs(root);
     for (var n = root.firstChild; n; n = n.nextSibling) walkI18n(n);
   }
@@ -2918,13 +2933,15 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
       if (root.__zh !== undefined) { root.nodeValue = root.__zh; root.__zh = undefined; }
       return;
     }
-    if (root.nodeType !== 1 || I18N_SKIP[root.tagName]) return;
+    if (root.nodeType !== 1) return;
+    if (root.tagName !== 'TEXTAREA' && I18N_SKIP[root.tagName]) return;
     if (root.__zhAttr) {
       for (var a in root.__zhAttr) {
         if (Object.prototype.hasOwnProperty.call(root.__zhAttr, a)) root.setAttribute(a, root.__zhAttr[a]);
       }
       root.__zhAttr = null;
     }
+    if (root.tagName === 'TEXTAREA') return;
     for (var n = root.firstChild; n; n = n.nextSibling) restoreI18n(n);
   }
   function applyLang(){

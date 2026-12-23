@@ -1359,6 +1359,7 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
       var fell = false, tgtLab = "不转发";
       if (act === 0) {
         var chs = state.config.channels || [];
+        if (tgt === -1 && !state.config.mail_enabled) { tgt = -2; fell = true; }
         if (tgt >= 0 && (tgt >= chs.length || !chs[tgt].enabled)) { tgt = -2; fell = true; }
         tgtLab = tgt === -2 ? "全部启用通道 + 邮件通道" : (tgt === -1 ? "仅邮件通道" : ("通道 " + (tgt + 1) + (chs[tgt] && chs[tgt].name ? (" · " + chs[tgt].name) : "")));
       }
@@ -1870,7 +1871,7 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
       var lines = [
         '<div><b>判定：</b>' + esc(hitHtml) + '</div>',
         '<div><b>动作：</b>' + esc(r.action_label || '') + '</div>',
-        '<div><b>目标：</b>' + esc(r.target_label || '') + (r.target_fell_back ? '（原目标不可用，已回落）' : '') + '</div>'
+        '<div><b>目标：</b><span>' + esc(r.target_label || '') + '</span>' + (r.target_fell_back ? '<span>（原目标不可用，已回落）</span>' : '') + '</div>'
       ];
       $('rtOut').innerHTML = lines.join('');
     }).catch(function(){
@@ -3066,6 +3067,7 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
     '目标：': 'Target: ',
     '黑名单拦截': 'Blocked by blacklist',
     '不转发': 'Not forwarded',
+    '未知目标': 'Unknown target',
     '二维码图片': 'QR code image',
     '任务类型': 'Task type',
     '保号操作': 'Keep-alive action',

@@ -24,6 +24,7 @@ typedef struct {
     bool do_email;
     bool do_push;
     bool is_notice; /* true=系统通知（title+body），false=短信（sender+message） */
+    int8_t push_target; /* RULE_TARGET_ALL 或 0..N-1 单个推送通道索引 */
     char sender[NOTIFY_SENDER_MAX];
     char timestamp[NOTIFY_TIME_MAX];
     char subject[NOTIFY_SUBJECT_MAX];
@@ -50,8 +51,26 @@ static void notify_worker(void *arg)
             continue;
         }
         if (job->do_push) {
-            push_send_all_filtered(job->sender, job->message, job->timestamp, job->is_notice,
-                                   job->filter);
+            if (job->push_target >= 0) {
+                push_channel_t ch = {0};
+                bool valid = false;
+                app_config_t *cfg = config_lock();
+                if (job->push_target < cfg->channel_count &&
+                    config_push_channel_valid(&cfg->channels[job->push_target])) {
+                    ch = cfg->channels[job->push_target];
+                    valid = true;
+                }
+                config_unlock();
+                if (valid) {
+                    push_send_channel(&ch, job->sender, job->message, job->timestamp,
+                                      job->is_notice);
+                } else {
+                    log_line("指定推送通道 #%d 不可用，跳过推送", (int)job->push_target + 1);
+                }
+            } else {
+                push_send_all_filtered(job->sender, job->message, job->timestamp, job->is_notice,
+                                       job->filter);
+            }
         }
         if (job->do_email) {
             email_send(job->subject, job->body);
@@ -83,18 +102,29 @@ static void enqueue(notify_job_t *job)
     }
 }
 
-void notify_sms(const char *sender, const char *message, const char *timestamp)
+void notify_sms_target(const char *sender, const char *message, const char *timestamp,
+                       int8_t target)
 {
     app_config_t *cfg = config_lock();
-    bool do_email = config_mail_active(cfg);
+    bool do_email = false;
     bool do_push = false;
-    for (int i = 0; i < cfg->channel_count && !do_push; i++) {
-        do_push = config_push_channel_valid(&cfg->channels[i]);
+    int8_t push_target = RULE_TARGET_ALL;
+
+    if (target == RULE_TARGET_EMAIL) {
+        do_email = config_mail_active(cfg);
+    } else if (target >= 0 && target < cfg->channel_count) {
+        do_push = config_push_channel_valid(&cfg->channels[target]);
+        push_target = target;
+    } else {
+        do_email = config_mail_active(cfg);
+        for (int i = 0; i < cfg->channel_count && !do_push; i++) {
+            do_push = config_push_channel_valid(&cfg->channels[i]);
+        }
     }
     config_unlock();
 
     if (!do_email && !do_push) {
-        log_line("未配置邮件或推送通道，短信仅记录在日志中");
+        log_line("目标未配置可用邮件或推送通道，短信仅记录在日志中");
         return;
     }
 
@@ -105,6 +135,7 @@ void notify_sms(const char *sender, const char *message, const char *timestamp)
     }
     job->do_email = do_email;
     job->do_push = do_push;
+    job->push_target = push_target;
     snprintf(job->sender, sizeof(job->sender), "%s", sender);
     snprintf(job->timestamp, sizeof(job->timestamp), "%s", timestamp);
     snprintf(job->message, sizeof(job->message), "%s", message);
@@ -113,6 +144,11 @@ void notify_sms(const char *sender, const char *message, const char *timestamp)
              timestamp, message);
     enqueue(job);
     free(job);
+}
+
+void notify_sms(const char *sender, const char *message, const char *timestamp)
+{
+    notify_sms_target(sender, message, timestamp, RULE_TARGET_ALL);
 }
 
 /* 通道是否符合本次筛选：ALL 全要，其余按是否依赖系统时间分两类 */
@@ -150,6 +186,7 @@ void notify_system_ex(const char *title, const char *body, push_time_filter_t fi
     job->do_email = do_email;
     job->do_push = do_push;
     job->is_notice = true;
+    job->push_target = RULE_TARGET_ALL;
     job->filter = filter;
     snprintf(job->sender, sizeof(job->sender), "%s", title);
     snprintf(job->subject, sizeof(job->subject), "%s", title);

@@ -142,6 +142,36 @@ static void load_all(void)
         load_channel(i);
     }
 
+    /* 转发规则：全新 NVS 键名（fr0..9 / frFbAct / frFbTgt），不迁移旧 Arduino 规则 */
+    for (int i = 0; i < FORWARD_RULE_MAX; i++) {
+        forward_rule_t *r = &s_config.rules[i];
+        char key[16];
+        uint8_t en = 0;
+        uint8_t act = RULE_ACTION_FORWARD;
+        int8_t tgt = RULE_TARGET_ALL;
+        snprintf(key, sizeof(key), "fr%den", i);
+        nvs_get_u8(s_nvs, key, &en);
+        snprintf(key, sizeof(key), "fr%dact", i);
+        nvs_get_u8(s_nvs, key, &act);
+        snprintf(key, sizeof(key), "fr%dtgt", i);
+        nvs_get_i8(s_nvs, key, &tgt);
+        r->enabled = en != 0;
+        r->action = rules_sanitize_action(act);
+        r->target = rules_sanitize_target(tgt, s_config.channel_count);
+        snprintf(key, sizeof(key), "fr%dname", i);
+        load_str(key, r->name, sizeof(r->name), "");
+        snprintf(key, sizeof(key), "fr%dsnd", i);
+        load_str(key, r->sender, sizeof(r->sender), "");
+        snprintf(key, sizeof(key), "fr%dtxt", i);
+        load_str(key, r->text, sizeof(r->text), "");
+    }
+    uint8_t fb_act = RULE_ACTION_FORWARD;
+    int8_t fb_tgt = RULE_TARGET_ALL;
+    nvs_get_u8(s_nvs, "frFbAct", &fb_act);
+    nvs_get_i8(s_nvs, "frFbTgt", &fb_tgt);
+    s_config.rule_fallback_action = rules_sanitize_action(fb_act);
+    s_config.rule_fallback_target = rules_sanitize_target(fb_tgt, s_config.channel_count);
+
     /* 兼容更早版本的单一 httpUrl 配置 */
     char legacy_url[CFG_URL_LEN] = {0};
     size_t len = sizeof(legacy_url);
@@ -186,6 +216,12 @@ void config_init(void)
             snprintf(s_config.channels[i].name, sizeof(s_config.channels[i].name), "通道%d", i + 1);
             s_config.channels[i].type = PUSH_TYPE_POST_JSON;
         }
+        for (int i = 0; i < FORWARD_RULE_MAX; i++) {
+            s_config.rules[i].action = RULE_ACTION_FORWARD;
+            s_config.rules[i].target = RULE_TARGET_ALL;
+        }
+        s_config.rule_fallback_action = RULE_ACTION_FORWARD;
+        s_config.rule_fallback_target = RULE_TARGET_ALL;
         return;
     }
 
@@ -264,6 +300,26 @@ void config_save_locked(void)
             nvs_erase_key(s_nvs, key);
         }
     }
+    for (int i = 0; i < FORWARD_RULE_MAX; i++) {
+        const forward_rule_t *r = &s_config.rules[i];
+        char key[16];
+        snprintf(key, sizeof(key), "fr%den", i);
+        nvs_set_u8(s_nvs, key, r->enabled ? 1 : 0);
+        snprintf(key, sizeof(key), "fr%dact", i);
+        nvs_set_u8(s_nvs, key, rules_sanitize_action(r->action));
+        snprintf(key, sizeof(key), "fr%dtgt", i);
+        nvs_set_i8(s_nvs, key, rules_sanitize_target(r->target, s_config.channel_count));
+        snprintf(key, sizeof(key), "fr%dname", i);
+        nvs_set_str(s_nvs, key, r->name);
+        snprintf(key, sizeof(key), "fr%dsnd", i);
+        nvs_set_str(s_nvs, key, r->sender);
+        snprintf(key, sizeof(key), "fr%dtxt", i);
+        nvs_set_str(s_nvs, key, r->text);
+    }
+    nvs_set_u8(s_nvs, "frFbAct", rules_sanitize_action(s_config.rule_fallback_action));
+    nvs_set_i8(s_nvs, "frFbTgt",
+               rules_sanitize_target(s_config.rule_fallback_target, s_config.channel_count));
+
     nvs_commit(s_nvs);
     log_line("配置已保存（推送通道 %d 个）", s_config.channel_count);
 }
@@ -321,6 +377,11 @@ bool config_set_channel_count(int count)
     free(s_config.channels);
     s_config.channels = arr;
     s_config.channel_count = count;
+    /* 通道缩减时将越界规则目标安全回落到全部 */
+    for (int i = 0; i < FORWARD_RULE_MAX; i++) {
+        s_config.rules[i].target = rules_sanitize_target(s_config.rules[i].target, count);
+    }
+    s_config.rule_fallback_target = rules_sanitize_target(s_config.rule_fallback_target, count);
     return true;
 }
 
@@ -332,6 +393,23 @@ bool config_email_valid(const app_config_t *cfg)
 bool config_mail_active(const app_config_t *cfg)
 {
     return cfg->mail_enabled && config_email_valid(cfg);
+}
+
+bool config_rule_target_available(const app_config_t *cfg, int8_t target)
+{
+    if (!cfg) {
+        return false;
+    }
+    if (target == RULE_TARGET_ALL) {
+        return true;
+    }
+    if (target == RULE_TARGET_EMAIL) {
+        return config_mail_active(cfg);
+    }
+    if (target >= 0 && target < cfg->channel_count) {
+        return config_push_channel_valid(&cfg->channels[target]);
+    }
+    return false;
 }
 
 bool config_push_channel_valid(const push_channel_t *ch)

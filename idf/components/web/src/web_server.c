@@ -353,6 +353,11 @@ static uint32_t hash_section(const app_config_t *c, int section)
         h = fnv1a(c->net_mask, sizeof(c->net_mask), h);
         h = fnv1a(c->net_dns, sizeof(c->net_dns), h);
         break;
+    case 8:
+        h = fnv1a(c->rules, sizeof(c->rules), h);
+        h = fnv1a(&c->rule_fallback_action, sizeof(c->rule_fallback_action), h);
+        h = fnv1a(&c->rule_fallback_target, sizeof(c->rule_fallback_target), h);
+        break;
     default:
         h = fnv1a(&c->operator_mode, sizeof(c->operator_mode), h);
         h = fnv1a(&c->operator_act, sizeof(c->operator_act), h);
@@ -380,8 +385,8 @@ esp_err_t handler_save(httpd_req_t *req)
     char value[1024];
     app_config_t *cfg = config_lock();
 
-    uint32_t h_before[8];
-    for (int sc = 0; sc < 8; sc++) {
+    uint32_t h_before[9];
+    for (int sc = 0; sc < 9; sc++) {
         h_before[sc] = hash_section(cfg, sc);
     }
 
@@ -615,6 +620,54 @@ esp_err_t handler_save(httpd_req_t *req)
         }
     }
 
+    /* 转发规则（有序 10 条 + 兜底） */
+    if (web_form_get(body, "ruleFbAct", value, sizeof(value))) {
+        cfg->rule_fallback_action = rules_sanitize_action((uint8_t)atoi(value));
+    }
+    if (web_form_get(body, "ruleFbTgt", value, sizeof(value))) {
+        cfg->rule_fallback_target =
+            rules_sanitize_target((int8_t)atoi(value), cfg->channel_count);
+    }
+    for (int i = 0; i < FORWARD_RULE_MAX; i++) {
+        char en_key[20], act_key[20], tgt_key[20], name_key[20], snd_key[20], txt_key[20];
+        snprintf(en_key, sizeof(en_key), "rule%den", i);
+        snprintf(act_key, sizeof(act_key), "rule%dact", i);
+        snprintf(tgt_key, sizeof(tgt_key), "rule%dtgt", i);
+        snprintf(name_key, sizeof(name_key), "rule%dname", i);
+        snprintf(snd_key, sizeof(snd_key), "rule%dsnd", i);
+        snprintf(txt_key, sizeof(txt_key), "rule%dtxt", i);
+
+        bool present = web_form_get(body, en_key, value, sizeof(value)) ||
+                       web_form_get(body, act_key, value, sizeof(value)) ||
+                       web_form_get(body, tgt_key, value, sizeof(value)) ||
+                       web_form_get(body, name_key, value, sizeof(value)) ||
+                       web_form_get(body, snd_key, value, sizeof(value)) ||
+                       web_form_get(body, txt_key, value, sizeof(value));
+        if (!present) {
+            continue;
+        }
+        forward_rule_t *r = &cfg->rules[i];
+        r->enabled = web_form_get(body, en_key, value, sizeof(value)) &&
+                     (strcmp(value, "on") == 0 || strcmp(value, "1") == 0);
+        if (web_form_get(body, act_key, value, sizeof(value))) {
+            r->action = rules_sanitize_action((uint8_t)atoi(value));
+        }
+        if (web_form_get(body, tgt_key, value, sizeof(value))) {
+            r->target = rules_sanitize_target((int8_t)atoi(value), cfg->channel_count);
+        }
+        if (web_form_get(body, name_key, value, sizeof(value))) {
+            util_trim(value);
+            snprintf(r->name, sizeof(r->name), "%s", value);
+        }
+        if (web_form_get(body, snd_key, value, sizeof(value))) {
+            util_trim(value);
+            snprintf(r->sender, sizeof(r->sender), "%s", value);
+        }
+        if (web_form_get(body, txt_key, value, sizeof(value))) {
+            snprintf(r->text, sizeof(r->text), "%s", value);
+        }
+    }
+
     char json_flag[8] = {0};
     bool want_json = web_query_get(req, "json", json_flag, sizeof(json_flag)) &&
                      strcmp(json_flag, "1") == 0;
@@ -627,8 +680,9 @@ esp_err_t handler_save(httpd_req_t *req)
     bool ch_oper = h_before[5] != hash_section(cfg, 5);
     bool ch_self = h_before[6] != hash_section(cfg, 6);
     bool ch_net = h_before[7] != hash_section(cfg, 7);
+    bool ch_rules = h_before[8] != hash_section(cfg, 8);
     bool changed = ch_creds || ch_mail || ch_admin || ch_black || ch_push || ch_oper || ch_self ||
-                   ch_net;
+                   ch_net || ch_rules;
 
     config_save_locked();
     config_unlock();
@@ -670,6 +724,9 @@ esp_err_t handler_save(httpd_req_t *req)
     }
     if (ch_net) {
         sbuf_append(&items, "\n· 网络 IP 配置（重启设备后生效）");
+    }
+    if (ch_rules) {
+        sbuf_append(&items, "\n· 转发规则");
     }
 
     sbuf_t text;
@@ -898,6 +955,17 @@ esp_err_t handler_config(httpd_req_t *req)
         /* 键名必须和前端 / 配置结构体一致（custom_body）：之前这里写成 body，
          * 前端读不到模板内容，每次保存都会被空串覆盖，自定义模板等于存不进去。 */
         append_str_field(&out, "custom_body", ch->custom_body, false);
+        sbuf_append(&out, "}");
+    }
+    sbuf_printf(&out, "],\"rule_fallback_action\":%u,\"rule_fallback_target\":%d,\"rules\":[",
+                (unsigned)cfg->rule_fallback_action, (int)cfg->rule_fallback_target);
+    for (int i = 0; i < FORWARD_RULE_MAX; i++) {
+        const forward_rule_t *r = &cfg->rules[i];
+        sbuf_printf(&out, "%s{\"enabled\":%s,\"action\":%u,\"target\":%d,", i ? "," : "",
+                    r->enabled ? "true" : "false", (unsigned)r->action, (int)r->target);
+        append_str_field(&out, "name", r->name, true);
+        append_str_field(&out, "sender", r->sender, true);
+        append_str_field(&out, "text", r->text, false);
         sbuf_append(&out, "}");
     }
     sbuf_append(&out, "]}");

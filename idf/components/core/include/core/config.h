@@ -14,6 +14,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "core/rules.h"
+
 #define PUSH_CHANNEL_MAX 50
 #define PUSH_CHANNEL_MIN 1
 #define PUSH_CHANNEL_DEFAULT 5
@@ -82,6 +84,10 @@ typedef struct {
     char net_gw[16];
     char net_mask[16];
     char net_dns[16];
+    /* 转发规则（新 NVS 键 fr0..9 / frFbAct / frFbTgt，不做旧 Arduino 迁移） */
+    forward_rule_t rules[FORWARD_RULE_MAX];
+    uint8_t rule_fallback_action;
+    int8_t rule_fallback_target;
 } app_config_t;
 
 /* ---- 选网配置 ---- */
@@ -117,6 +123,9 @@ bool config_set_channel_count(int count);
 
 /** 至少配置了邮件或任一推送通道。 */
 bool config_any_valid(void);
+
+/** 转发目标当前是否可用（全部恒可用，邮件需邮件通道激活，单通道需索引有效且启用完整）。 */
+bool config_rule_target_available(const app_config_t *cfg, int8_t target);
 
 /* ---- 设备运行状态（不随配置重置，用于"地址变化"提醒）---- */
 /** 读取上次成功联网时记录的 IP，没有则返回 false。 */

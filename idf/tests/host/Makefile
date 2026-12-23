@@ -9,6 +9,7 @@ INCLUDES := \
 SRCS := \
 	test_main.c \
 	$(IDF_DIR)/components/core/src/sbuf.c \
+	$(IDF_DIR)/components/core/src/rules.c \
 	$(IDF_DIR)/components/notify/src/push_template.c
 
 BIN := test_runner

@@ -18,6 +18,15 @@ void notify_init(void);
 /** 推送一条短信（邮件 + 所有已启用通道）。 */
 void notify_sms(const char *sender, const char *message, const char *timestamp);
 
+/**
+ * 按转发规则目标推送一条短信：
+ *  - RULE_TARGET_ALL(-2)：全部启用推送通道 + 邮件通道
+ *  - RULE_TARGET_EMAIL(-1)：仅邮件通道
+ *  - 0..channel_count-1：仅指定索引的单个推送通道
+ */
+void notify_sms_target(const char *sender, const char *message, const char *timestamp,
+                       int8_t target);
+
 /** 仅发送邮件（管理员命令结果等）。 */
 void notify_email(const char *subject, const char *body);
 

@@ -459,6 +459,39 @@ body.chan-dirty main{padding-bottom:150px}
       </div>
     </section>
 
+    <section class="page" id="p-rules">
+      <div class="card">
+        <div class="row" style="justify-content:space-between">
+          <div class="head">转发规则 <span class="chip" id="ruleStat">0 / 10</span></div>
+          <div class="row">
+            <button class="btn pri" data-save="rules"><span class="spinner"></span>保存转发规则</button>
+          </div>
+        </div>
+        <div class="tip" style="margin:6px 0 12px">按顺序逐条求值，首个命中的启用规则生效；发送者与内容均为子串匹配（ASCII 忽略大小写，内容每行一个关键字取 OR，同时填写取 AND）；黑名单与管理员短信命令优先级高于转发规则</div>
+        <div id="rulesList"><div class="empty">加载中…</div></div>
+      </div>
+
+      <div class="card" style="margin-top:14px">
+        <div class="head">兜底</div>
+        <div class="tip" style="margin:6px 0 10px">没有任何转发规则命中时执行；默认转发到全部启用通道 + 邮件通道</div>
+        <div class="grid two">
+          <div class="field"><label>兜底动作</label>
+            <select id="ruleFbAct">
+              <option value="0">转发</option>
+              <option value="1">丢弃</option>
+              <option value="2">丢弃并记录</option>
+            </select>
+          </div>
+          <div class="field" id="ruleFbTgtRow"><label>兜底目标</label>
+            <select id="ruleFbTgt"></select>
+          </div>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn pri" data-save="rules"><span class="spinner"></span>保存转发规则</button>
+        </div>
+      </div>
+    </section>
+
         <section class="page" id="p-admin">
       <div class="grid two">
         <div class="card"><div class="head">管理账号</div>
@@ -543,7 +576,7 @@ body.chan-dirty main{padding-bottom:150px}
         <div class="field" id="operPlmnRow" style="margin-top:10px">
           <label>PLMN（MCC + MNC）</label>
           <input id="operCode" placeholder="例如 46000" inputmode="numeric" maxlength="6">
-          <div class="tip" style="margin-top:4px">中国移动 46000 / 中国联通 46001 / 中国电信 46011；仅手动模式需要</div>
+          <div class="tip" style="margin-top:4px">中国移动 46000 / 中国联通 46001 / 中国电信 46011；手动/首选模式需要</div>
         </div>
         <div class="field" style="margin-top:10px">
           <label>APN（接入点名称）</label>
@@ -1001,6 +1034,7 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
   var PAGES = [
     { id:'overview', name:'概览', sub:'设备、网络与最近动态', hue:224 },
     { id:'push', name:'推送通道', sub:'邮件、推送通道与号码黑名单', hue:268 },
+    { id:'rules', name:'转发规则', sub:'按发送者与内容关键字决定转发、丢弃或兜底', hue:246 },
     { id:'device', name:'设备', sub:'选网、模组信息与维护', hue:186 },
     { id:'esim', name:'eSIM 管理', sub:'eSIM 配置列表、切换与导入', hue:158 },
     { id:'keepalive', name:'保号与发送', nav:'保号发送', sub:'发送短信、Ping 与 HTTP 访问', hue:206 },
@@ -1285,7 +1319,67 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
         renderChannels(cfg.channels || []);
         chanResetBaseline();
       }
+      S.rules = cfg.rules || [];
+      S.ruleFbAct = cfg.rule_fallback_action != null ? cfg.rule_fallback_action : 0;
+      S.ruleFbTgt = cfg.rule_fallback_target != null ? cfg.rule_fallback_target : -2;
+      renderRules();
     });
+  }
+  function ruleTargetOptions(selected){
+    var opts = [
+      { v: -2, label: t('全部启用通道 + 邮件通道') },
+      { v: -1, label: t('仅邮件通道') }
+    ];
+    (S.channels || []).forEach(function(ch, idx){
+      var nm = ch.name ? (' · ' + ch.name) : '';
+      opts.push({ v: idx, label: t('通道') + ' ' + (idx + 1) + nm });
+    });
+    return opts.map(function(o){
+      return '<option value="' + o.v + '"' + (Number(selected) === o.v ? ' selected' : '') + '>' + esc(o.label) + '</option>';
+    }).join('');
+  }
+  function syncRuleFb(){
+    var fbRow = $('ruleFbTgtRow');
+    if (fbRow) fbRow.style.display = $('ruleFbAct').value === '0' ? '' : 'none';
+  }
+  function renderRules(){
+    var host = $('rulesList');
+    if (!host) return;
+    var list = S.rules || [];
+    var enCount = 0;
+    host.innerHTML = '';
+    for (var i = 0; i < 10; i++) {
+      var r = list[i] || { enabled:false, action:0, target:-2, name:'', sender:'', text:'' };
+      if (r.enabled) enCount++;
+      var el = document.createElement('div');
+      el.className = 'chan';
+      el.innerHTML =
+        '<div class="chan-h">' +
+          '<label class="sw"><input type="checkbox" id="r' + i + 'en"' + (r.enabled ? ' checked' : '') + '><i></i></label>' +
+          '<span class="tag">#' + (i + 1) + '</span>' +
+          '<input class="name-in" id="r' + i + 'name" value="' + esc(r.name || '') + '" placeholder="规则名称（可选）" style="max-width:180px">' +
+          '<select id="r' + i + 'act">' +
+            '<option value="0"' + (r.action === 0 ? ' selected' : '') + '>转发</option>' +
+            '<option value="1"' + (r.action === 1 ? ' selected' : '') + '>丢弃</option>' +
+            '<option value="2"' + (r.action === 2 ? ' selected' : '') + '>丢弃并记录</option>' +
+          '</select>' +
+          '<select id="r' + i + 'tgt" style="' + (r.action === 0 ? '' : 'display:none') + '">' + ruleTargetOptions(r.target) + '</select>' +
+        '</div>' +
+        '<div class="chan-b"><div class="grid two">' +
+          '<div class="field"><label>发送者匹配字段</label><input id="r' + i + 'snd" value="' + esc(r.sender || '') + '" placeholder="留空不限制（自动忽略 +86 与大小写）"></div>' +
+          '<div class="field"><label>内容匹配字段</label><textarea id="r' + i + 'txt" rows="2" placeholder="每行一个关键字，任一命中即可；留空不限制">' + esc(r.text || '') + '</textarea></div>' +
+        '</div></div>';
+      (function(idx, box){
+        box.querySelector('#r' + idx + 'act').addEventListener('change', function(){
+          box.querySelector('#r' + idx + 'tgt').style.display = this.value === '0' ? '' : 'none';
+        });
+      })(i, el);
+      host.appendChild(el);
+    }
+    $('ruleStat').textContent = enCount + ' / 10';
+    $('ruleFbAct').value = String(S.ruleFbAct != null ? S.ruleFbAct : 0);
+    $('ruleFbTgt').innerHTML = ruleTargetOptions(S.ruleFbTgt != null ? S.ruleFbTgt : -2);
+    syncRuleFb();
   }
   function renderChannels(chs){
     S.channels = chs;
@@ -1461,6 +1555,18 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
         p.append('push' + i + 'key1', list[i].key1);
         p.append('push' + i + 'key2', list[i].key2);
         p.append('push' + i + 'body', list[i].custom_body);
+      }
+    }
+    if (scope === 'rules') {
+      p.append('ruleFbAct', $('ruleFbAct').value);
+      p.append('ruleFbTgt', $('ruleFbTgt').value);
+      for (var ri = 0; ri < 10; ri++) {
+        p.append('rule' + ri + 'en', $('r' + ri + 'en').checked ? 'on' : 'off');
+        p.append('rule' + ri + 'act', $('r' + ri + 'act').value);
+        p.append('rule' + ri + 'tgt', $('r' + ri + 'tgt').value);
+        p.append('rule' + ri + 'name', ($('r' + ri + 'name').value || '').trim());
+        p.append('rule' + ri + 'snd', ($('r' + ri + 'snd').value || '').trim());
+        p.append('rule' + ri + 'txt', $('r' + ri + 'txt').value || '');
       }
     }
     return p.toString();
@@ -2424,7 +2530,26 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
     '下一步': 'Next',
     '下载要用 GSMA SGP.22 的加密流程（连 SM-DP+ 的 TLS + 几十 KB 的加密安装包），单片机内存和算力都扛不住，': 'Downloading a profile needs the GSMA SGP.22 secure flow (TLS to the SM-DP+ plus a tens-of-KB encrypted package), which is beyond the MCU,',
     '所以这一步交给电脑：仓库里的': 'so this step runs on your PC: the',
-    '中国移动 46000 / 中国联通 46001 / 中国电信 46011；仅手动模式需要': 'China Mobile 46000 / Unicom 46001 / Telecom 46011; only needed in manual mode',
+    '中国移动 46000 / 中国联通 46001 / 中国电信 46011；手动/首选模式需要': 'China Mobile 46000 / Unicom 46001 / Telecom 46011; required in manual or preferred mode',
+    '转发规则': 'Forwarding Rules',
+    '按发送者与内容关键字决定转发、丢弃或兜底': 'Route or drop SMS by sender and content keywords',
+    '保存转发规则': 'Save rules',
+    '按顺序逐条求值，首个命中的启用规则生效；发送者与内容均为子串匹配（ASCII 忽略大小写，内容每行一个关键字取 OR，同时填写取 AND）；黑名单与管理员短信命令优先级高于转发规则': 'Evaluated in order; the first enabled matching rule applies. Both fields use substring matching (ASCII case-insensitive; multiline content keywords use OR; both filled use AND). Blacklist and admin SMS commands always take precedence.',
+    '兜底': 'Fallback',
+    '没有任何转发规则命中时执行；默认转发到全部启用通道 + 邮件通道': 'Runs when no forwarding rule matches; defaults to all enabled channels + email',
+    '兜底动作': 'Fallback action',
+    '兜底目标': 'Fallback target',
+    '转发': 'Forward',
+    '丢弃': 'Drop',
+    '丢弃并记录': 'Drop & log',
+    '全部启用通道 + 邮件通道': 'All enabled channels + email',
+    '仅邮件通道': 'Email only',
+    '通道': 'Channel',
+    '规则名称（可选）': 'Rule name (optional)',
+    '发送者匹配字段': 'Sender match',
+    '内容匹配字段': 'Content match',
+    '留空不限制（自动忽略 +86 与大小写）': 'Leave blank for any (ignores +86 and case)',
+    '每行一个关键字，任一命中即可；留空不限制': 'One keyword per line (OR); leave blank for any',
     '二维码图片': 'QR code image',
     '任务类型': 'Task type',
     '保号操作': 'Keep-alive action',
@@ -2934,6 +3059,7 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
     $('atPick').addEventListener('change', function(){ if (this.value) $('atCmd').value = this.value; });
     $('flightSw').addEventListener('change', toggleFlight);
     $('operMode').addEventListener('change', syncOperatorForm);
+    $('ruleFbAct').addEventListener('change', syncRuleFb);
     $('netMode').addEventListener('change', syncNetForm);
     $('mailEnable').addEventListener('change', syncMailForm);
     $('mailTest').addEventListener('click', function(){ mailTest(this); });

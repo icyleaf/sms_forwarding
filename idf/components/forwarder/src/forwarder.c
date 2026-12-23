@@ -104,6 +104,12 @@ static void handle_admin_command(const char *sender, const char *text)
     log_line("未知命令: %s", cmd);
 }
 
+static bool target_avail_cb(int8_t target, void *ctx)
+{
+    const app_config_t *cfg = (const app_config_t *)ctx;
+    return config_rule_target_available(cfg, target);
+}
+
 static void forwarder_task(void *arg)
 {
     (void)arg;
@@ -120,8 +126,6 @@ static void forwarder_task(void *arg)
         log_line("=== 处理短信 ===");
         log_line("发送者: %s", ev->sender);
         log_line("时间戳: %s", ev->timestamp);
-        log_line("内容: %s", ev->text);
-        log_line("===============");
 
         if (config_sender_blocked(ev->sender)) {
             log_line("发送者在号码黑名单中，忽略该短信");
@@ -134,12 +138,46 @@ static void forwarder_task(void *arg)
             util_trim(trimmed);
             if (util_starts_with(trimmed, "SMS:") || util_equals_ci(trimmed, "RESET") ||
                 util_equals_ci(trimmed, "RESETPASS")) {
+                log_line("内容: %s", ev->text);
                 handle_admin_command(ev->sender, ev->text);
                 continue;
             }
         }
 
-        notify_sms(ev->sender, ev->text, ev->timestamp);
+        app_config_t *cfg = config_lock();
+        rule_decision_t d = rules_evaluate(cfg->rules, FORWARD_RULE_MAX, cfg->rule_fallback_action,
+                                           cfg->rule_fallback_target, cfg->channel_count,
+                                           ev->sender, ev->text, target_avail_cb, cfg);
+        char rule_label[40];
+        if (d.rule_index >= 0) {
+            if (cfg->rules[d.rule_index].name[0]) {
+                snprintf(rule_label, sizeof(rule_label), "规则 #%d（%s）", d.rule_index + 1,
+                         cfg->rules[d.rule_index].name);
+            } else {
+                snprintf(rule_label, sizeof(rule_label), "规则 #%d", d.rule_index + 1);
+            }
+        } else {
+            snprintf(rule_label, sizeof(rule_label), "兜底");
+        }
+        config_unlock();
+
+        if (d.target_fell_back) {
+            log_line("目标不可用，已回落到全部启用通道 + 邮件通道（%s）", rule_label);
+        }
+
+        if (d.action == RULE_ACTION_DROP) {
+            log_line("命中 %s：丢弃", rule_label);
+            continue;
+        }
+        if (d.action == RULE_ACTION_DROP_LOG) {
+            log_line("命中 %s：丢弃并记录 | 发送者: %s | 内容: %s", rule_label, ev->sender,
+                     ev->text);
+            continue;
+        }
+
+        log_line("内容: %s", ev->text);
+        log_line("命中 %s：转发", rule_label);
+        notify_sms_target(ev->sender, ev->text, ev->timestamp, d.target);
     }
 }
 

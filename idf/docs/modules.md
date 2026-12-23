@@ -20,7 +20,7 @@
 - NVS 命名空间 `sms_config`，键名与 Arduino 版本逐一对应（升级不掉配置）；
 - 全部访问都必须 `config_lock()` / `config_unlock()`（递归锁）；
 - 修改后调用 `config_save_locked()` 落盘；
-- 选网字段：`operator_mode`（0 自动/1 手动）、`operator_code`（PLMN）、`operator_act`（0=2G/2=3G/7=LTE）；
+- 选网字段：`operator_mode`（0 自动/1 手动/2 首选超时回退自动）、`operator_code`（PLMN）、`operator_act`（0=2G/2=3G/7=LTE）；
   NVS 键 `operatorMode`/`operatorCode`/`operatorAct`，前两个与 Arduino 版同名，升级可直接沿用；
 - 提供 `config_push_channel_valid()`、`config_sender_is_admin()`、`config_sender_blocked()` 等语义接口。
 

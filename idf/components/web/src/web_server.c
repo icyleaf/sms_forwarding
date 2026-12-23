@@ -434,7 +434,8 @@ esp_err_t handler_save(httpd_req_t *req)
         if (has_op_code) {
             util_trim(op_code);
         }
-        if (mode != OPERATOR_MODE_AUTO && mode != OPERATOR_MODE_MANUAL) {
+        if (mode != OPERATOR_MODE_AUTO && mode != OPERATOR_MODE_MANUAL &&
+            mode != OPERATOR_MODE_PREFERRED) {
             config_unlock();
             free(body);
             web_send_json(req, false, "选网模式无效");
@@ -447,7 +448,7 @@ esp_err_t handler_save(httpd_req_t *req)
             return ESP_OK;
         }
         const char *code = has_op_code ? op_code : cfg->operator_code;
-        if (mode == OPERATOR_MODE_MANUAL) {
+        if (mode == OPERATOR_MODE_MANUAL || mode == OPERATOR_MODE_PREFERRED) {
             size_t clen = strlen(code);
             bool digits = clen >= 5 && clen <= 6;
             for (size_t k = 0; digits && k < clen; k++) {
@@ -458,7 +459,7 @@ esp_err_t handler_save(httpd_req_t *req)
             if (!digits) {
                 config_unlock();
                 free(body);
-                web_send_json(req, false, "手动选网需填写 5~6 位数字 PLMN（如 46000）");
+                web_send_json(req, false, "手动或首选选网需填写 5~6 位数字 PLMN（如 46000）");
                 return ESP_OK;
             }
         }

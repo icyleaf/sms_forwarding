@@ -311,8 +311,13 @@ static void apply_apn(void)
     }
 }
 
-/** 按配置应用选网：自动 AT+COPS=0；手动 AT+COPS=1,2,"PLMN",<AcT>。 */
-static void apply_operator_selection(void)
+/**
+ * 按配置应用选网：
+ *  - 自动：AT+COPS=0
+ *  - 手动：AT+COPS=1,2,"PLMN",<AcT>
+ *  - 首选（超时回退自动）：先 AT+COPS=1,2,"PLMN",<AcT>；返回 true 表示若后续驻网超时需回退 AT+COPS=0
+ */
+static bool apply_operator_selection(void)
 {
     uint8_t mode;
     uint8_t act;
@@ -323,23 +328,34 @@ static void apply_operator_selection(void)
     snprintf(plmn, sizeof(plmn), "%s", cfg->operator_code);
     config_unlock();
 
-    if (mode == OPERATOR_MODE_MANUAL && plmn[0] != '\0') {
+    if ((mode == OPERATOR_MODE_MANUAL || mode == OPERATOR_MODE_PREFERRED) && plmn[0] != '\0') {
         char cmd[64];
         snprintf(cmd, sizeof(cmd), "AT+COPS=1,2,\"%s\",%u", plmn, (unsigned)act);
-        log_line("应用选网配置：手动 PLMN %s（%s）", plmn,
+        log_line("应用选网配置：%s PLMN %s（%s）",
+                 mode == OPERATOR_MODE_PREFERRED ? "首选" : "手动", plmn,
                  act == OPERATOR_ACT_2G ? "2G" : act == OPERATOR_ACT_3G ? "3G" : "LTE");
         if (!at_command_ok(cmd, 60000)) {
+            if (mode == OPERATOR_MODE_PREFERRED) {
+                log_line("首选选网命令未成功，立即回退为自动选网（AT+COPS=0）");
+                if (!at_command_ok("AT+COPS=0", 60000)) {
+                    log_line("自动选网回退命令未成功，继续等待注册");
+                }
+                return false;
+            }
             log_line("手动选网命令未成功，等待网络自行注册");
         }
-    } else {
-        if (mode == OPERATOR_MODE_MANUAL) {
-            log_line("手动选网模式但未填写 PLMN，回退为自动选网");
-        }
-        log_line("应用选网配置：自动选择（AT+COPS=0）");
-        if (!at_command_ok("AT+COPS=0", 60000)) {
-            log_line("自动选网命令未成功，继续等待注册");
-        }
+        return mode == OPERATOR_MODE_PREFERRED;
     }
+
+    if (mode == OPERATOR_MODE_MANUAL || mode == OPERATOR_MODE_PREFERRED) {
+        log_line("%s选网模式但未填写 PLMN，回退为自动选网",
+                 mode == OPERATOR_MODE_PREFERRED ? "首选" : "手动");
+    }
+    log_line("应用选网配置：自动选择（AT+COPS=0）");
+    if (!at_command_ok("AT+COPS=0", 60000)) {
+        log_line("自动选网命令未成功，继续等待注册");
+    }
+    return false;
 }
 
 /* 从 AT+CNUM 应答里取出本机号码；SIM 卡未存储号码时返回 false */
@@ -542,9 +558,18 @@ static void do_init(bool power_cycle)
     apply_apn();
 
     /* 应用持久化的选网配置（默认自动选择） */
-    apply_operator_selection();
+    bool need_auto_fallback = apply_operator_selection();
 
-    if (wait_registered()) {
+    bool registered = wait_registered();
+    if (!registered && need_auto_fallback) {
+        log_line("首选运营商注册超时，自动回退为自动选网（AT+COPS=0）...");
+        if (!at_command_ok("AT+COPS=0", 60000)) {
+            log_line("自动选网回退命令未成功，继续等待注册");
+        }
+        registered = wait_registered();
+    }
+
+    if (registered) {
         log_line("网络已注册，模组就绪");
         s_ready = true;
         led_set(false);

@@ -529,6 +529,7 @@ body.chan-dirty main{padding-bottom:150px}
             <select id="operMode">
               <option value="0">自动选择</option>
               <option value="1">手动指定</option>
+              <option value="2">首选（超时回退自动）</option>
             </select>
           </div>
           <div class="field" id="operActRow"><label>网络类型</label>
@@ -1238,11 +1239,11 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
   }
 
   /* ---------- 配置 ---------- */
-  /* ---------- 选网配置：手动模式才显示 PLMN / 网络类型 ---------- */
+  /* ---------- 选网配置：手动/首选模式才显示 PLMN / 网络类型 ---------- */
   function syncOperatorForm(){
-    var manual = $('operMode').value === '1';
-    $('operPlmnRow').style.display = manual ? '' : 'none';
-    $('operActRow').style.display = manual ? '' : 'none';
+    var needPlmn = $('operMode').value !== '0';
+    $('operPlmnRow').style.display = needPlmn ? '' : 'none';
+    $('operActRow').style.display = needPlmn ? '' : 'none';
   }
   /* ---------- 静态 IP：固定 IP 模式才展开输入框 ---------- */
   function syncNetForm(){
@@ -1263,7 +1264,8 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
       $('adminPhone').value = cfg.admin_phone || '';
       $('selfPhone').value = cfg.self_phone || '';
       $('blacklist').value = cfg.blacklist || '';
-      $('operMode').value = cfg.operator_mode === 1 ? '1' : '0';
+      $('operMode').value = (cfg.operator_mode === 1 || cfg.operator_mode === 2)
+        ? String(cfg.operator_mode) : '0';
       $('operCode').value = cfg.operator_code || '';
       $('operAct').value = (cfg.operator_act === 0 || cfg.operator_act === 2 || cfg.operator_act === 7)
         ? String(cfg.operator_act) : '7';
@@ -1637,9 +1639,9 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
   }
 
   function save(scope, btn){
-    if (scope === 'operator' && $('operMode').value === '1') {
+    if (scope === 'operator' && $('operMode').value !== '0') {
       var pcode = ($('operCode').value || '').trim();
-      if (!/^[0-9]{5,6}$/.test(pcode)) { toast('手动选网需填写 5~6 位数字 PLMN', 'err'); return; }
+      if (!/^[0-9]{5,6}$/.test(pcode)) { toast('手动或首选选网需填写 5~6 位数字 PLMN', 'err'); return; }
     }
     if (scope === 'operator') {
       var papn = ($('apn').value || '').trim();
@@ -2479,6 +2481,8 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
     '当前版本': 'Current version',
     '循环（天，0 = 只执行一次）': 'Repeat (days, 0 = run once)',
     '手动指定': 'Manual',
+    '首选（超时回退自动）': 'Preferred (fallback to auto)',
+    '手动或首选选网需填写 5~6 位数字 PLMN': 'Enter a 5–6 digit PLMN for manual or preferred mode',
     '手机号': 'Phone number',
     '打开页面自动检查，12 小时内不重复；只提示不下载': 'Checked automatically when the page opens, at most once per 12 hours; it only notifies, never downloads',
     '执行 Ping': 'Run ping',

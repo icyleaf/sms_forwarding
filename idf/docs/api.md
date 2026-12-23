@@ -50,7 +50,7 @@ HTTP 服务本身不受影响，页面还能正常打开和刷新。
 | `adminPhone` | 管理员号码（可下发 `SMS:`/`RESET`/`RESETPASS` 命令） |
 | `selfPhone` | 本机（SIM 卡）号码，用于通知文案与 `{self_phone}` 模版变量；留空则每次启动尝试 `AT+CNUM` 自动获取 |
 | `numberBlackList` | 号码黑名单，换行分隔 |
-| `operatorMode` | 选网模式：0=自动（默认）/ 1=手动 |
+| `operatorMode` | 选网模式：0=自动（默认）/ 1=手动 / 2=首选（超时回退自动） |
 | `operatorCode` | 手动模式的 PLMN，5~6 位数字（如 46000） |
 | `operatorAct` | 手动模式网络类型：0=2G(GSM) / 2=3G(UTRAN) / 7=LTE（默认） |
 | `apn` | 数据 APN，留空=模组按 SIM 自动选择（推荐）；手填限 1~63 个字母/数字/`.`/`-`/`_` |
@@ -82,7 +82,7 @@ HTTP 服务本身不受影响，页面还能正常打开和刷新。
 
 返回完整配置快照（含当前全部推送通道），前端据此渲染表单，避免服务端拼 HTML。
 另含本机号码 `self_phone`（`AT+CNUM` 自动获取或后台手填，可能为空）、
-邮件开关 `mail_enabled`（布尔，缺省视为开启），以及选网字段 `operator_mode`（0 自动/1 手动）、`operator_code`（PLMN）、`operator_act`（0=2G/2=3G/7=LTE），
+邮件开关 `mail_enabled`（布尔，缺省视为开启），以及选网字段 `operator_mode`（0 自动/1 手动/2 首选超时回退自动）、`operator_code`（PLMN）、`operator_act`（0=2G/2=3G/7=LTE），
 和 APN 字段 `apn` / `apn_user` / `apn_pass`（`apn` 留空表示由模组按 SIM 自动选择）。
 网络字段 `net_static`（false=DHCP）、`net_ip` / `net_gw` / `net_mask` / `net_dns`。
 密码等敏感字段也在其中，接口本身受 Basic 认证保护。

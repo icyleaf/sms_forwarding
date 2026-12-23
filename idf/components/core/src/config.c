@@ -92,7 +92,11 @@ static void load_all(void)
     /* 选网：operatorMode/operatorCode 沿用 Arduino 版键名，operatorAct 为新增 */
     uint8_t op_mode = OPERATOR_MODE_AUTO;
     nvs_get_u8(s_nvs, "operatorMode", &op_mode);
-    s_config.operator_mode = (op_mode == OPERATOR_MODE_MANUAL) ? OPERATOR_MODE_MANUAL : OPERATOR_MODE_AUTO;
+    if (op_mode == OPERATOR_MODE_MANUAL || op_mode == OPERATOR_MODE_PREFERRED) {
+        s_config.operator_mode = op_mode;
+    } else {
+        s_config.operator_mode = OPERATOR_MODE_AUTO;
+    }
     uint8_t op_act = OPERATOR_ACT_DEFAULT;
     if (nvs_get_u8(s_nvs, "operatorAct", &op_act) != ESP_OK ||
         (op_act != OPERATOR_ACT_2G && op_act != OPERATOR_ACT_3G && op_act != OPERATOR_ACT_LTE)) {

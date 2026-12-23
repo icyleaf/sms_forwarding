@@ -205,8 +205,11 @@ static void air_hold_reset(void)
  * 保持时长按 TCP 式退避递增：10s → 20s → 40s → … → 最多 300s，
  * 让模组有更长时间彻底脱离旧小区再重新附着。
  */
-static bool rf_cycle(void)
+static bool rf_cycle(bool *try_fallback_out)
 {
+    if (try_fallback_out) {
+        *try_fallback_out = false;
+    }
     log_line("自愈 1/3：飞行模式保持 %u 秒后恢复射频并重新选网（上次失败会翻倍，最多 %u 秒）",
              (unsigned)(s_air_hold_ms / 1000), (unsigned)(NETMON_AIR_HOLD_MAX_MS / 1000));
     if (!at_ok("AT+CFUN=4", 8000)) {
@@ -218,8 +221,8 @@ static bool rf_cycle(void)
     }
     vTaskDelay(pdMS_TO_TICKS(2000));
 
-    /* 恢复选网：自动 -> AT+COPS=0；手动 -> 按 PLMN 重新锁定。
-     * 不能无条件 COPS=0，否则会覆盖用户保存的手动选网配置。 */
+    /* 恢复选网：自动 -> AT+COPS=0；手动/首选 -> 按 PLMN 重新锁定。
+     * 不能无条件 COPS=0，否则会覆盖用户保存的选网配置。 */
     uint8_t op_mode, op_act;
     char op_plmn[8] = {0};
     app_config_t *cfg = config_lock();
@@ -228,10 +231,14 @@ static bool rf_cycle(void)
     snprintf(op_plmn, sizeof(op_plmn), "%s", cfg->operator_code);
     config_unlock();
     char *resp;
-    if (op_mode == OPERATOR_MODE_MANUAL && op_plmn[0] != '\0') {
+    if ((op_mode == OPERATOR_MODE_MANUAL || op_mode == OPERATOR_MODE_PREFERRED) &&
+        op_plmn[0] != '\0') {
         char cops[64];
         snprintf(cops, sizeof(cops), "AT+COPS=1,2,\"%s\",%u", op_plmn, (unsigned)op_act);
         resp = modem_at(cops, 60000);
+        if (op_mode == OPERATOR_MODE_PREFERRED && try_fallback_out) {
+            *try_fallback_out = true;
+        }
     } else {
         resp = modem_at("AT+COPS=0", 30000);
     }
@@ -455,7 +462,14 @@ static void netmon_task(void *arg)
 
         bool ok = false;
         if (step == 1) {
-            ok = rf_cycle() && wait_registered(NETMON_REG_WAIT_MS);
+            bool try_fallback = false;
+            ok = rf_cycle(&try_fallback) && wait_registered(NETMON_REG_WAIT_MS);
+            if (!ok && try_fallback && !(modem_busy() && !modem_busy_stalled())) {
+                log_line("自愈 1/3：首选运营商注册超时，回退自动选网（AT+COPS=0）并继续等待...");
+                char *fb = modem_at("AT+COPS=0", 30000);
+                free(fb);
+                ok = wait_registered(NETMON_REG_WAIT_MS);
+            }
             if (!ok) {
                 air_hold_escalate(); /* 这次飞行模式没能救回来：下次保持更久 */
             }

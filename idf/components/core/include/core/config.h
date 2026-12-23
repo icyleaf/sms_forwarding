@@ -67,7 +67,7 @@ typedef struct {
     char web_pass[CFG_SMALL_LEN];
     char blacklist[CFG_BLACKLIST_LEN];
     /* 选网（键名与 Arduino 版一致：operatorMode / operatorCode，新增 operatorAct） */
-    uint8_t operator_mode; /* 0=自动，1=手动 */
+    uint8_t operator_mode; /* 0=自动，1=手动，2=首选（超时回退自动） */
     uint8_t operator_act;  /* 0=2G / 2=3G / 7=LTE */
     char operator_code[8]; /* PLMN，5~6 位数字，如 46000 */
     /* 数据 APN：留空表示由模组按 SIM 自动选择（推荐）。境外卡 / 物联网卡上不了网时手填。 */
@@ -85,9 +85,10 @@ typedef struct {
 } app_config_t;
 
 /* ---- 选网配置 ---- */
-/* <mode>：0=自动选网，1=手动指定 PLMN */
+/* <mode>：0=自动选网，1=手动指定 PLMN，2=首选 PLMN（注册超时自动回退自动选网） */
 #define OPERATOR_MODE_AUTO 0
 #define OPERATOR_MODE_MANUAL 1
+#define OPERATOR_MODE_PREFERRED 2
 /* <AcT>：3GPP TS 27.007 规定的接入技术码 */
 #define OPERATOR_ACT_2G 0   /* GSM */
 #define OPERATOR_ACT_3G 2   /* UTRAN */

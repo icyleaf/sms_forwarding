@@ -115,3 +115,25 @@ const char *sbuf_cstr(const sbuf_t *sb)
 {
     return sb->data ? sb->data : "";
 }
+
+void sbuf_append_json_escaped(sbuf_t *sb, const char *src)
+{
+    if (!src) {
+        return;
+    }
+    for (const unsigned char *p = (const unsigned char *)src; *p; p++) {
+        switch (*p) {
+        case '"':  sbuf_append(sb, "\\\""); break;
+        case '\\': sbuf_append(sb, "\\\\"); break;
+        case '\n': sbuf_append(sb, "\\n"); break;
+        case '\r': sbuf_append(sb, "\\r"); break;
+        case '\t': sbuf_append(sb, "\\t"); break;
+        default:
+            if (*p < 0x20) {
+                sbuf_printf(sb, "\\u%04x", *p);
+            } else {
+                sbuf_append_char(sb, (char)*p);
+            }
+        }
+    }
+}

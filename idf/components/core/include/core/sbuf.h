@@ -24,6 +24,7 @@ void sbuf_free(sbuf_t *sb);
 void sbuf_append(sbuf_t *sb, const char *s);
 void sbuf_append_len(sbuf_t *sb, const char *s, size_t n);
 void sbuf_append_char(sbuf_t *sb, char c);
+void sbuf_append_json_escaped(sbuf_t *sb, const char *src);
 void sbuf_printf(sbuf_t *sb, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 
 /** 交出内部缓冲区（调用者负责 free），并把 sbuf 复位为空。 */

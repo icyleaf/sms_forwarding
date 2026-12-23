@@ -1,4 +1,5 @@
 #include "notify/push.h"
+#include "notify/push_template.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,6 +15,7 @@
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "net/wifi.h"
 
 typedef struct {
     sbuf_t url;
@@ -319,24 +321,16 @@ static void build_request(const push_channel_t *ch, const char *title, const cha
 
     case PUSH_TYPE_CUSTOM: {
         sbuf_printf(&req->url, "%s", ch->url);
-        const char *p = ch->custom_body;
-        while (*p) {
-            if (strncmp(p, "{sender}", 8) == 0) {
-                sbuf_append(&req->body, sbuf_cstr(&s_title));
-                p += 8;
-            } else if (strncmp(p, "{message}", 9) == 0) {
-                sbuf_append(&req->body, sbuf_cstr(&s_msg));
-                p += 9;
-            } else if (strncmp(p, "{timestamp}", 11) == 0) {
-                sbuf_append(&req->body, sbuf_cstr(&s_time));
-                p += 11;
-            } else if (strncmp(p, "{self_phone}", 12) == 0) {
-                sbuf_append(&req->body, sbuf_cstr(&s_phone));
-                p += 12;
-            } else {
-                sbuf_append_char(&req->body, *p++);
-            }
-        }
+        char device_url[32];
+        push_template_format_device_url(device_url, sizeof(device_url), wifi_ip());
+        push_template_vars_t vars = {
+            .sender = title ? title : "",
+            .message = message ? message : "",
+            .timestamp = timestamp ? timestamp : "",
+            .self_phone = self_phone,
+            .device_url = device_url,
+        };
+        push_template_render(&req->body, ch->custom_body, &vars);
         break;
     }
 

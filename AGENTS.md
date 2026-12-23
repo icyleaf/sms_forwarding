@@ -84,7 +84,7 @@ python tools/serial_capture.py COM3 60  # 抓日志（直接 monitor/开串口�
 
 使用 `arduino-cli`（路径随机器不同，需自行确认），板型 FQBN: `esp32:esp32:makergo_c3_supermini:PartitionScheme=no_ota`，串口按真实情况来。
 
-> `no_ota` 分区是必需的：默认分区只剩约 10 KB 余量，固件已无法继续增长。项目不使用 OTA，且 `nvs` 偏移不变（0x9000），切换分区不会丢配置。
+> `no_ota` 分区是必需的：默认分区只剩约 10 KB 余量，固件已无法继续增长。Arduino 版不使用 OTA，且 `nvs` 偏移不变（0x9000），切换分区不会丢配置。
 
 ```powershell
 $env:Path = "C:\Program Files\Arduino IDE\resources\app\lib\backend\resources;$env:Path"

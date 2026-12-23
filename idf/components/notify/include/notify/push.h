@@ -4,6 +4,12 @@
 
 #include "core/config.h"
 
+/** 获取当前设备 IPv4 地址的回调（由 main 装配层注入，避免 notify 反向依赖 net）。 */
+typedef const char *(*push_ip_getter_t)(void);
+
+/** 注册设备 IP 查询回调，供自定义模板 {deviceUrl} 展开使用。 */
+void push_set_ip_getter(push_ip_getter_t getter);
+
 /** 通道是否依赖系统时间：钉钉/飞书配了加签密钥时用当前时间生成签名，
  *  NTP 未同步（时间还停在 1970）会被服务器拒签。 */
 bool push_channel_needs_time(const push_channel_t *channel);

@@ -205,7 +205,7 @@ EN 引脚（GPIO5，低电平断电）与板载 LED（GPIO8，低电平点亮）
 | 钉钉机器人 | 4 | url + key1(secret，HMAC 签名) |
 | PushPlus | 5 | key1(token) + key2(channel) |
 | Server酱 | 6 | key1(sendkey) |
-| 自定义模板 | 7 | url + 模板（`{sender}{message}{timestamp}{self_phone}`） |
+| 自定义模板 | 7 | url + 模板（`{sender}{message}{timestamp}{self_phone}{phone}{deviceUrl}`） |
 | 飞书机器人 | 8 | url + key1(secret) |
 | Gotify | 9 | url + key1(token) |
 | Telegram | 10 | key1(chat_id) + key2(bot token)，url 可填反代前缀 |
@@ -213,7 +213,7 @@ EN 引脚（GPIO5，低电平断电）与板载 LED（GPIO8，低电平点亮）
 本机号码 `self_phone` 由 `config.self_phone` 提供（后台手填，或启动时 AT+CNUM 自动获取）：
 文本型通道（钉钉/飞书/PushPlus/Server酱/Gotify/Telegram）在文案末尾自动追加「本机号码: …」，
 POST JSON 多一个 `self_phone` 字段，GET 多一个 `self_phone` 查询参数，Bark 追加到 body，
-自定义模板用 `{self_phone}` 占位符自行摆放。
+自定义模板用 `{self_phone}` / `{phone}`（等价别名）与 `{deviceUrl}` 占位符自行摆放。
 
 响应体业务码校验（钉钉/飞书/PushPlus/Server酱/Telegram）：`esp_http_client_perform()` 会把响应体读走，
 所以响应体要在 `HTTP_EVENT_ON_DATA` 回调里自己攒一份，`esp_http_client_read_response()` 只能拿到空串。

@@ -1,5 +1,6 @@
 #include "notify/push_template.h"
 
+#include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -21,49 +22,40 @@ void push_template_render(sbuf_t *out, const char *tpl, const push_template_vars
         return;
     }
 
-    sbuf_t s_sender, s_msg, s_time, s_phone, s_url;
-    sbuf_init(&s_sender);
-    sbuf_init(&s_msg);
-    sbuf_init(&s_time);
-    sbuf_init(&s_phone);
-    sbuf_init(&s_url);
+    const char *sender = (vars && vars->sender) ? vars->sender : "";
+    const char *message = (vars && vars->message) ? vars->message : "";
+    const char *timestamp = (vars && vars->timestamp) ? vars->timestamp : "";
+    const char *self_phone = (vars && vars->self_phone) ? vars->self_phone : "";
+    const char *device_url = (vars && vars->device_url) ? vars->device_url : "";
 
-    if (vars) {
-        sbuf_append_json_escaped(&s_sender, vars->sender ? vars->sender : "");
-        sbuf_append_json_escaped(&s_msg, vars->message ? vars->message : "");
-        sbuf_append_json_escaped(&s_time, vars->timestamp ? vars->timestamp : "");
-        sbuf_append_json_escaped(&s_phone, vars->self_phone ? vars->self_phone : "");
-        sbuf_append_json_escaped(&s_url, vars->device_url ? vars->device_url : "");
-    }
+    const struct {
+        const char *key;
+        size_t len;
+        const char *val;
+    } map[] = {
+        { "{sender}",     sizeof("{sender}") - 1,     sender     },
+        { "{message}",    sizeof("{message}") - 1,    message    },
+        { "{timestamp}",  sizeof("{timestamp}") - 1,  timestamp  },
+        { "{self_phone}", sizeof("{self_phone}") - 1, self_phone },
+        { "{phone}",      sizeof("{phone}") - 1,      self_phone },
+        { "{deviceUrl}",  sizeof("{deviceUrl}") - 1,  device_url },
+    };
 
     const char *p = tpl;
     while (*p) {
-        if (strncmp(p, "{sender}", 8) == 0) {
-            sbuf_append(out, sbuf_cstr(&s_sender));
-            p += 8;
-        } else if (strncmp(p, "{message}", 9) == 0) {
-            sbuf_append(out, sbuf_cstr(&s_msg));
-            p += 9;
-        } else if (strncmp(p, "{timestamp}", 11) == 0) {
-            sbuf_append(out, sbuf_cstr(&s_time));
-            p += 11;
-        } else if (strncmp(p, "{self_phone}", 12) == 0) {
-            sbuf_append(out, sbuf_cstr(&s_phone));
-            p += 12;
-        } else if (strncmp(p, "{phone}", 7) == 0) {
-            sbuf_append(out, sbuf_cstr(&s_phone));
-            p += 7;
-        } else if (strncmp(p, "{deviceUrl}", 11) == 0) {
-            sbuf_append(out, sbuf_cstr(&s_url));
-            p += 11;
-        } else {
+        bool matched = false;
+        if (*p == '{') {
+            for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
+                if (strncmp(p, map[i].key, map[i].len) == 0) {
+                    sbuf_append_json_escaped(out, map[i].val);
+                    p += map[i].len;
+                    matched = true;
+                    break;
+                }
+            }
+        }
+        if (!matched) {
             sbuf_append_char(out, *p++);
         }
     }
-
-    sbuf_free(&s_sender);
-    sbuf_free(&s_msg);
-    sbuf_free(&s_time);
-    sbuf_free(&s_phone);
-    sbuf_free(&s_url);
 }

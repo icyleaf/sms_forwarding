@@ -16,6 +16,7 @@
 #include "net/wifi.h"
 #include "net/wifi_portal.h"
 #include "notify/notify.h"
+#include "notify/push.h"
 #include "ota/ota.h"
 #include "sched/sched.h"
 #include "web/web_server.h"
@@ -113,6 +114,7 @@ void app_main(void)
 
     config_init();
     notify_init();
+    push_set_ip_getter(wifi_ip);
     forwarder_init();
     sched_init();
     ota_init(); /* 版本号、回滚确认、每日版本检查都在这里起步 */

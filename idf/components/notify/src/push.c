@@ -15,7 +15,13 @@
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "net/wifi.h"
+
+static push_ip_getter_t s_ip_getter;
+
+void push_set_ip_getter(push_ip_getter_t getter)
+{
+    s_ip_getter = getter;
+}
 
 typedef struct {
     sbuf_t url;
@@ -322,7 +328,8 @@ static void build_request(const push_channel_t *ch, const char *title, const cha
     case PUSH_TYPE_CUSTOM: {
         sbuf_printf(&req->url, "%s", ch->url);
         char device_url[32];
-        push_template_format_device_url(device_url, sizeof(device_url), wifi_ip());
+        const char *ip = s_ip_getter ? s_ip_getter() : NULL;
+        push_template_format_device_url(device_url, sizeof(device_url), ip);
         push_template_vars_t vars = {
             .sender = title ? title : "",
             .message = message ? message : "",

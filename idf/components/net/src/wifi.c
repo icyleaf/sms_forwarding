@@ -29,8 +29,8 @@ static esp_netif_t *s_netif;
 static esp_timer_handle_t s_reconnect_timer;
 static volatile bool s_connected;
 static char s_ip[16] = "0.0.0.0";
-static bool s_bssid_locked;
-static int s_locked_fails;
+static volatile bool s_bssid_locked;
+static volatile int s_locked_fails;
 static volatile bool s_reconnecting;
 
 /* 账号优先级：NVS（网页配网 / 运行时修改） > menuconfig 编译期常量 */
@@ -58,7 +58,10 @@ static void clear_bssid_lock(void)
 {
     wifi_config_t cfg;
     build_base_sta_config(&cfg);
-    esp_wifi_set_config(WIFI_IF_STA, &cfg);
+    esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &cfg);
+    if (err != ESP_OK) {
+        log_line("清除 2.4G BSSID 锁定失败: %s", esp_err_to_name(err));
+    }
     s_bssid_locked = false;
     s_locked_fails = 0;
 }
@@ -79,6 +82,7 @@ static void configure_24g_lock_and_connect(void)
     };
 
     bool found = false;
+    bool scan_ok = false;
     int best_rssi = -1000;
     uint8_t best_bssid[6] = {0};
     uint8_t best_channel = 0;
@@ -87,8 +91,13 @@ static void configure_24g_lock_and_connect(void)
     if (err == ESP_OK) {
         uint16_t count = WIFI_SCAN_MAX_APS;
         wifi_ap_record_t *aps = calloc(WIFI_SCAN_MAX_APS, sizeof(wifi_ap_record_t));
-        if (aps) {
-            if (esp_wifi_scan_get_ap_records(&count, aps) == ESP_OK) {
+        if (!aps) {
+            esp_wifi_clear_ap_list();
+            log_line("内存不足，跳过 2.4G BSSID 锁定并回退常规连接");
+        } else {
+            esp_err_t rec_err = esp_wifi_scan_get_ap_records(&count, aps);
+            if (rec_err == ESP_OK) {
+                scan_ok = true;
                 for (uint16_t i = 0; i < count; i++) {
                     if (strcmp((const char *)aps[i].ssid, s_ssid) == 0 &&
                         aps[i].primary >= 1 && aps[i].primary <= 14 &&
@@ -99,6 +108,8 @@ static void configure_24g_lock_and_connect(void)
                         found = true;
                     }
                 }
+            } else {
+                log_line("读取 2.4G 扫描结果失败（%s），回退常规连接", esp_err_to_name(rec_err));
             }
             free(aps);
         }
@@ -114,12 +125,20 @@ static void configure_24g_lock_and_connect(void)
         log_line("连接 WiFi: %s（已锁定 2.4G 信道 %u，BSSID %02X:%02X:%02X:%02X:%02X:%02X，RSSI %d dBm）",
                  s_ssid, (unsigned)best_channel, best_bssid[0], best_bssid[1], best_bssid[2],
                  best_bssid[3], best_bssid[4], best_bssid[5], best_rssi);
-    } else if (err == ESP_OK) {
+    } else if (scan_ok) {
         log_line("未扫描到 %s 的 2.4G AP，回退常规连接", s_ssid);
     }
 
-    esp_wifi_set_config(WIFI_IF_STA, &cfg);
-    esp_wifi_connect();
+    esp_err_t cfg_err = esp_wifi_set_config(WIFI_IF_STA, &cfg);
+    if (cfg_err != ESP_OK) {
+        log_line("应用 WiFi 配置失败: %s", esp_err_to_name(cfg_err));
+    }
+    /* 在发起新连接前退出重连保护窗口，确保本次连接若立即失败可正常触发计数与定时重连 */
+    s_reconnecting = false;
+    esp_err_t conn_err = esp_wifi_connect();
+    if (conn_err != ESP_OK) {
+        log_line("发起 WiFi 连接失败: %s", esp_err_to_name(conn_err));
+    }
 }
 
 static void reconnect_timer_cb(void *arg)
@@ -604,7 +623,6 @@ esp_err_t wifi_reconnect(uint32_t timeout_ms)
     vTaskDelay(pdMS_TO_TICKS(500));
     log_line("正在重新连接 WiFi...");
     configure_24g_lock_and_connect();
-    s_reconnecting = false;
     EventBits_t bits = xEventGroupWaitBits(s_events, WIFI_CONNECTED_BIT, pdFALSE, pdTRUE,
                                            pdMS_TO_TICKS(timeout_ms));
     return (bits & WIFI_CONNECTED_BIT) ? ESP_OK : ESP_ERR_TIMEOUT;

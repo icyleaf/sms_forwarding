@@ -2,7 +2,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "core/config.h"
 #include "core/log.h"
+#include "core/rules.h"
 #include "core/sbuf.h"
 #include "core/util.h"
 #include "modem/modem.h"
@@ -130,5 +132,101 @@ esp_err_t handler_decode(httpd_req_t *req)
     char pdu[512] = {0};
     web_query_get(req, "pdu", pdu, sizeof(pdu));
     web_spawn_async(req, decode_async, pdu, "");
+    return ESP_OK;
+}
+
+/* ---- 转发规则在线测试（只读模拟求值，不触发推送、不写业务日志、不改配置） ---- */
+static bool rule_test_target_avail(int8_t target, void *ctx)
+{
+    return config_rule_target_available((const app_config_t *)ctx, target);
+}
+
+static void format_target_label(const app_config_t *cfg, int8_t target, char *out, size_t cap)
+{
+    if (target == RULE_TARGET_ALL) {
+        snprintf(out, cap, "全部启用通道 + 邮件通道");
+    } else if (target == RULE_TARGET_EMAIL) {
+        snprintf(out, cap, "仅邮件通道");
+    } else if (target >= 0 && target < cfg->channel_count) {
+        if (cfg->channels[target].name[0]) {
+            snprintf(out, cap, "通道 %d · %s", (int)target + 1, cfg->channels[target].name);
+        } else {
+            snprintf(out, cap, "通道 %d", (int)target + 1);
+        }
+    } else {
+        snprintf(out, cap, "未知目标");
+    }
+}
+
+esp_err_t handler_rule_test(httpd_req_t *req)
+{
+    if (!web_require_auth(req)) {
+        return ESP_OK;
+    }
+    char *body = web_read_body(req);
+    char sender[64] = {0};
+    char text[512] = {0};
+    if (body) {
+        web_form_get(body, "sender", sender, sizeof(sender));
+        web_form_get(body, "text", text, sizeof(text));
+        free(body);
+    }
+    util_trim(sender);
+    util_trim(text);
+    if (!sender[0] && !text[0]) {
+        web_send_json(req, false, "请输入模拟发送者或短信内容");
+        return ESP_OK;
+    }
+
+    sbuf_t out;
+    sbuf_init(&out);
+
+    if (sender[0] && config_sender_blocked(sender)) {
+        sbuf_append(&out,
+                    "{\"success\":true,\"blocked\":true,\"matched\":false,\"rule_index\":-1,"
+                    "\"rule_name\":\"\",\"action\":1,\"action_label\":\"黑名单拦截\","
+                    "\"target\":-2,\"target_label\":\"不转发\",\"target_fell_back\":false}");
+    } else {
+        app_config_t *cfg = config_lock();
+        rule_decision_t d = rules_evaluate(cfg->rules, FORWARD_RULE_MAX, cfg->rule_fallback_action,
+                                           cfg->rule_fallback_target, cfg->channel_count, sender,
+                                           text, rule_test_target_avail, cfg);
+        char rule_name[FORWARD_RULE_NAME_LEN] = {0};
+        if (d.rule_index >= 0) {
+            snprintf(rule_name, sizeof(rule_name), "%s", cfg->rules[d.rule_index].name);
+        }
+        char tgt_label[64] = {0};
+        if (d.action == RULE_ACTION_FORWARD) {
+            format_target_label(cfg, d.target, tgt_label, sizeof(tgt_label));
+        } else {
+            snprintf(tgt_label, sizeof(tgt_label), "不转发");
+        }
+        config_unlock();
+
+        sbuf_t esc_name, esc_act, esc_tgt;
+        sbuf_init(&esc_name);
+        sbuf_init(&esc_act);
+        sbuf_init(&esc_tgt);
+        util_json_escape(&esc_name, rule_name);
+        util_json_escape(&esc_act, rules_action_label(d.action));
+        util_json_escape(&esc_tgt, tgt_label);
+
+        sbuf_printf(&out,
+                    "{\"success\":true,\"blocked\":false,\"matched\":%s,\"rule_index\":%d,"
+                    "\"rule_name\":\"%s\",\"action\":%u,\"action_label\":\"%s\","
+                    "\"target\":%d,\"target_label\":\"%s\",\"target_fell_back\":%s}",
+                    d.rule_index >= 0 ? "true" : "false", d.rule_index, sbuf_cstr(&esc_name),
+                    (unsigned)d.action, sbuf_cstr(&esc_act), (int)d.target, sbuf_cstr(&esc_tgt),
+                    d.target_fell_back ? "true" : "false");
+
+        sbuf_free(&esc_name);
+        sbuf_free(&esc_act);
+        sbuf_free(&esc_tgt);
+    }
+
+    httpd_resp_set_type(req, "application/json; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_send(req, sbuf_cstr(&out), out.len);
+    sbuf_free(&out);
     return ESP_OK;
 }

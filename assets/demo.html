@@ -490,6 +490,19 @@ body.chan-dirty main{padding-bottom:150px}
           <button class="btn pri" data-save="rules"><span class="spinner"></span>保存转发规则</button>
         </div>
       </div>
+
+      <div class="card" style="margin-top:14px">
+        <div class="head">规则在线测试</div>
+        <div class="tip" style="margin:6px 0 10px">按当前已保存的规则与兜底配置执行只读模拟求值，不会触发真实推送或写入丢弃日志</div>
+        <div class="grid two">
+          <div class="field"><label>模拟发送者</label><input id="rtSender" placeholder="例如 +8610086"></div>
+          <div class="field"><label>模拟短信内容</label><textarea id="rtText" rows="2" placeholder="输入待测试的短信内容"></textarea></div>
+        </div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn pri" id="rtBtn"><span class="spinner"></span>测试匹配</button>
+        </div>
+        <div class="outbox" id="rtOut" style="margin-top:10px"><div class="empty">输入模拟短信后点击「测试匹配」查看命中结果</div></div>
+      </div>
     </section>
 
         <section class="page" id="p-admin">
@@ -1321,6 +1334,36 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
       pushLog("[推送] 测试消息已发送到 " + nm);
       return json({success: true, message: "测试消息已发送到「" + nm + "」"});
     }
+    if (path === "/rule_test") {
+      var snd = (body.sender || "").trim();
+      var txt = (body.text || "").trim();
+      if (!snd && !txt) return json({success: false, message: "请输入模拟发送者或短信内容"});
+      var norm = function(s){ s = (s || "").trim(); return s.indexOf("+86") === 0 ? s.slice(3) : s; };
+      var blk = (state.config.blacklist || "").split(/\r?\n/).some(function(l){ l = norm(l); return l && norm(snd).toLowerCase() === l.toLowerCase(); });
+      if (snd && blk) {
+        return json({success: true, blocked: true, matched: false, rule_index: -1, rule_name: "", action: 1, action_label: "黑名单拦截", target: -2, target_label: "不转发", target_fell_back: false});
+      }
+      var hit = -1, act = state.config.rule_fallback_action || 0, tgt = state.config.rule_fallback_target != null ? state.config.rule_fallback_target : -2, rname = "";
+      var rules = state.config.rules || [];
+      for (var ri = 0; ri < rules.length; ri++) {
+        var r = rules[ri];
+        if (!r || !r.enabled) continue;
+        var sk = norm(r.sender || "").toLowerCase();
+        var tks = (r.text || "").split(/\r?\n/).map(function(x){ return x.trim().toLowerCase(); }).filter(Boolean);
+        if (!sk && !tks.length) continue;
+        if (sk && norm(snd).toLowerCase().indexOf(sk) < 0) continue;
+        if (tks.length && !tks.some(function(k){ return txt.toLowerCase().indexOf(k) >= 0; })) continue;
+        hit = ri; act = r.action || 0; tgt = r.target != null ? r.target : -2; rname = r.name || ""; break;
+      }
+      var actLab = act === 1 ? "丢弃" : (act === 2 ? "丢弃并记录" : "转发");
+      var fell = false, tgtLab = "不转发";
+      if (act === 0) {
+        var chs = state.config.channels || [];
+        if (tgt >= 0 && (tgt >= chs.length || !chs[tgt].enabled)) { tgt = -2; fell = true; }
+        tgtLab = tgt === -2 ? "全部启用通道 + 邮件通道" : (tgt === -1 ? "仅邮件通道" : ("通道 " + (tgt + 1) + (chs[tgt] && chs[tgt].name ? (" · " + chs[tgt].name) : "")));
+      }
+      return json({success: true, blocked: false, matched: hit >= 0, rule_index: hit, rule_name: rname, action: act, action_label: actLab, target: tgt, target_label: tgtLab, target_fell_back: fell});
+    }
     if (path === "/sendsms") {
       var res = params.phone === "10086";
       pushLog("[短信] 发送到 " + (params.phone || "未知号码") + (res ? " 失败：号码不可用" : " 成功"));
@@ -1799,6 +1842,42 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
     $('ruleFbAct').value = String(S.ruleFbAct != null ? S.ruleFbAct : 0);
     $('ruleFbTgt').innerHTML = ruleTargetOptions(S.ruleFbTgt != null ? S.ruleFbTgt : -2);
     syncRuleFb();
+  }
+  function runRuleTest(btn){
+    var sender = ($('rtSender').value || '').trim();
+    var text = ($('rtText').value || '').trim();
+    if (!sender && !text) { toast('请输入模拟发送者或短信内容', 'err'); return; }
+    var p = new URLSearchParams();
+    p.append('sender', sender);
+    p.append('text', text);
+    busy(btn, true);
+    api('/rule_test', { method:'POST', body: p.toString() }).then(function(r){
+      busy(btn, false);
+      if (!r || !r.success) {
+        var msg = (r && r.message) || '规则测试失败';
+        $('rtOut').innerHTML = '<div class="empty">' + esc(msg) + '</div>';
+        toast(msg, 'err');
+        return;
+      }
+      var hitHtml;
+      if (r.blocked) {
+        hitHtml = '号码黑名单优先拦截（未进入转发规则）';
+      } else if (r.matched) {
+        hitHtml = '命中规则 #' + (r.rule_index + 1) + (r.rule_name ? (' · ' + r.rule_name) : '');
+      } else {
+        hitHtml = '未命中任何规则，走兜底';
+      }
+      var lines = [
+        '<div><b>判定：</b>' + esc(hitHtml) + '</div>',
+        '<div><b>动作：</b>' + esc(r.action_label || '') + '</div>',
+        '<div><b>目标：</b>' + esc(r.target_label || '') + (r.target_fell_back ? '（原目标不可用，已回落）' : '') + '</div>'
+      ];
+      $('rtOut').innerHTML = lines.join('');
+    }).catch(function(){
+      busy(btn, false);
+      $('rtOut').innerHTML = '<div class="empty">规则测试失败：网络错误</div>';
+      toast('规则测试失败：网络错误', 'err');
+    });
   }
   function renderChannels(chs){
     S.channels = chs;
@@ -2969,6 +3048,24 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
     '内容匹配字段': 'Content match',
     '留空不限制（自动忽略 +86 与大小写）': 'Leave blank for any (ignores +86 and case)',
     '每行一个关键字，任一命中即可；留空不限制': 'One keyword per line (OR); leave blank for any',
+    '规则在线测试': 'Online Rule Test',
+    '按当前已保存的规则与兜底配置执行只读模拟求值，不会触发真实推送或写入丢弃日志': 'Runs a read-only dry-run against saved rules and fallback without sending pushes or logging drops',
+    '模拟发送者': 'Simulated sender',
+    '例如 +8610086': 'e.g. +8610086',
+    '模拟短信内容': 'Simulated SMS content',
+    '输入待测试的短信内容': 'Enter sample SMS text to test',
+    '测试匹配': 'Test match',
+    '输入模拟短信后点击「测试匹配」查看命中结果': 'Enter a sample SMS and click "Test match" to see the result',
+    '请输入模拟发送者或短信内容': 'Enter a simulated sender or SMS content',
+    '规则测试失败': 'Rule test failed',
+    '规则测试失败：网络错误': 'Rule test failed: network error',
+    '号码黑名单优先拦截（未进入转发规则）': 'Blocked by number blacklist (evaluated before forwarding rules)',
+    '未命中任何规则，走兜底': 'No rule matched; using fallback',
+    '判定：': 'Result: ',
+    '动作：': 'Action: ',
+    '目标：': 'Target: ',
+    '黑名单拦截': 'Blocked by blacklist',
+    '不转发': 'Not forwarded',
     '二维码图片': 'QR code image',
     '任务类型': 'Task type',
     '保号操作': 'Keep-alive action',
@@ -3239,6 +3336,8 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
   /* 拼接出来的短片段：按长度从长到短替换 */
   var I18N_FRAG = [
     [' 条新日志 · 点击跳到最新', ' new logs · jump to latest'],
+    ['（原目标不可用，已回落）', ' (original target unavailable; fell back)'],
+    ['命中规则 #', 'Matched rule #'],
     ['通道 ', 'Channel '],
     [' 已写入，正在等待重启…', ' written, waiting for reboot…'],
     [' 已写入，设备正在重启…', ' written, device is rebooting…'],
@@ -3484,6 +3583,7 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
     $('flightSw').addEventListener('change', toggleFlight);
     $('operMode').addEventListener('change', syncOperatorForm);
     $('ruleFbAct').addEventListener('change', syncRuleFb);
+    $('rtBtn').addEventListener('click', function(){ runRuleTest(this); });
     $('netMode').addEventListener('change', syncNetForm);
     $('mailEnable').addEventListener('change', syncMailForm);
     $('mailTest').addEventListener('click', function(){ mailTest(this); });

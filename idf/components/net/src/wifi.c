@@ -1,6 +1,7 @@
 #include "net/wifi.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "lwip/inet.h"
@@ -19,12 +20,18 @@
 #include "freertos/event_groups.h"
 
 #define WIFI_CONNECTED_BIT BIT0
+#define WIFI_TX_POWER_17DBM 68 /* 单位 0.25 dBm：68 = 17 dBm，降低供电波动 */
+#define WIFI_SCAN_MAX_APS 20
+#define WIFI_LOCK_FALLBACK_FAILS 2 /* 锁定 BSSID 连续失败次数达到阈值后回退常规连接 */
 
 static EventGroupHandle_t s_events;
 static esp_netif_t *s_netif;
 static esp_timer_handle_t s_reconnect_timer;
 static volatile bool s_connected;
 static char s_ip[16] = "0.0.0.0";
+static bool s_bssid_locked;
+static int s_locked_fails;
+static volatile bool s_reconnecting;
 
 /* 账号优先级：NVS（网页配网 / 运行时修改） > menuconfig 编译期常量 */
 #define WIFI_NVS_NS "sms_wifi"
@@ -36,6 +43,84 @@ static char s_pass[65];
 static bool s_loaded;
 static int s_fails;
 static bool s_fails_loaded;
+
+static void build_base_sta_config(wifi_config_t *cfg)
+{
+    memset(cfg, 0, sizeof(*cfg));
+    strlcpy((char *)cfg->sta.ssid, s_ssid, sizeof(cfg->sta.ssid));
+    strlcpy((char *)cfg->sta.password, s_pass, sizeof(cfg->sta.password));
+    cfg->sta.threshold.authmode = (s_pass[0] == '\0') ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA2_PSK;
+    cfg->sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    cfg->sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+}
+
+static void clear_bssid_lock(void)
+{
+    wifi_config_t cfg;
+    build_base_sta_config(&cfg);
+    esp_wifi_set_config(WIFI_IF_STA, &cfg);
+    s_bssid_locked = false;
+    s_locked_fails = 0;
+}
+
+/* 扫描并锁定信号最强的同 SSID 2.4G AP（物理 BSSID + 主信道）；找不到时回退常规连接 */
+static void configure_24g_lock_and_connect(void)
+{
+    wifi_config_t cfg;
+    build_base_sta_config(&cfg);
+    s_bssid_locked = false;
+    s_locked_fails = 0;
+
+    wifi_scan_config_t scan_cfg = {
+        .ssid = (uint8_t *)s_ssid,
+        .show_hidden = false,
+        .scan_type = WIFI_SCAN_TYPE_ACTIVE,
+        .scan_time = { .active = { .min = 100, .max = 300 } },
+    };
+
+    bool found = false;
+    int best_rssi = -1000;
+    uint8_t best_bssid[6] = {0};
+    uint8_t best_channel = 0;
+
+    esp_err_t err = esp_wifi_scan_start(&scan_cfg, true);
+    if (err == ESP_OK) {
+        uint16_t count = WIFI_SCAN_MAX_APS;
+        wifi_ap_record_t *aps = calloc(WIFI_SCAN_MAX_APS, sizeof(wifi_ap_record_t));
+        if (aps) {
+            if (esp_wifi_scan_get_ap_records(&count, aps) == ESP_OK) {
+                for (uint16_t i = 0; i < count; i++) {
+                    if (strcmp((const char *)aps[i].ssid, s_ssid) == 0 &&
+                        aps[i].primary >= 1 && aps[i].primary <= 14 &&
+                        aps[i].rssi > best_rssi) {
+                        best_rssi = aps[i].rssi;
+                        best_channel = aps[i].primary;
+                        memcpy(best_bssid, aps[i].bssid, sizeof(best_bssid));
+                        found = true;
+                    }
+                }
+            }
+            free(aps);
+        }
+    } else {
+        log_line("2.4G WiFi 扫描失败（%s），回退常规连接", esp_err_to_name(err));
+    }
+
+    if (found) {
+        cfg.sta.bssid_set = true;
+        memcpy(cfg.sta.bssid, best_bssid, sizeof(best_bssid));
+        cfg.sta.channel = best_channel;
+        s_bssid_locked = true;
+        log_line("连接 WiFi: %s（已锁定 2.4G 信道 %u，BSSID %02X:%02X:%02X:%02X:%02X:%02X，RSSI %d dBm）",
+                 s_ssid, (unsigned)best_channel, best_bssid[0], best_bssid[1], best_bssid[2],
+                 best_bssid[3], best_bssid[4], best_bssid[5], best_rssi);
+    } else if (err == ESP_OK) {
+        log_line("未扫描到 %s 的 2.4G AP，回退常规连接", s_ssid);
+    }
+
+    esp_wifi_set_config(WIFI_IF_STA, &cfg);
+    esp_wifi_connect();
+}
 
 static void reconnect_timer_cb(void *arg)
 {
@@ -51,7 +136,7 @@ static void event_handler(void *arg, esp_event_base_t base, int32_t id, void *da
     if (base == WIFI_EVENT) {
         switch (id) {
         case WIFI_EVENT_STA_START:
-            esp_wifi_connect();
+            /* 连接动作由 wifi_start() 在扫描并锁定 2.4G BSSID 后显式发起 */
             break;
         case WIFI_EVENT_STA_CONNECTED:
             log_line("WiFi 已连上 AP，等待获取 IP...");
@@ -62,6 +147,17 @@ static void event_handler(void *arg, esp_event_base_t base, int32_t id, void *da
             snprintf(s_ip, sizeof(s_ip), "0.0.0.0");
             if (s_events) {
                 xEventGroupClearBits(s_events, WIFI_CONNECTED_BIT);
+            }
+            if (s_reconnecting) {
+                break;
+            }
+            if (s_bssid_locked) {
+                s_locked_fails++;
+                if (s_locked_fails >= WIFI_LOCK_FALLBACK_FAILS) {
+                    log_line("锁定 2.4G BSSID 连接连续失败（%d 次），清除锁定并回退常规连接",
+                             s_locked_fails);
+                    clear_bssid_lock();
+                }
             }
             log_line("WiFi 断开，3 秒后重连");
             if (s_reconnect_timer) {
@@ -76,6 +172,7 @@ static void event_handler(void *arg, esp_event_base_t base, int32_t id, void *da
         ip_event_got_ip_t *evt = (ip_event_got_ip_t *)data;
         snprintf(s_ip, sizeof(s_ip), IPSTR, IP2STR(&evt->ip_info.ip));
         s_connected = true;
+        s_locked_fails = 0;
         log_line("WiFi 已连接，IP: %s", s_ip);
         if (s_events) {
             xEventGroupSetBits(s_events, WIFI_CONNECTED_BIT);
@@ -409,21 +506,23 @@ esp_err_t wifi_start(uint32_t timeout_ms)
     };
     ESP_RETURN_ON_ERROR(esp_timer_create(&timer_args, &s_reconnect_timer), "wifi", "timer");
 
-    wifi_config_t wifi_cfg = {0};
+    wifi_config_t wifi_cfg;
     load_credentials();
-    strlcpy((char *)wifi_cfg.sta.ssid, s_ssid, sizeof(wifi_cfg.sta.ssid));
-    strlcpy((char *)wifi_cfg.sta.password, s_pass, sizeof(wifi_cfg.sta.password));
-    wifi_cfg.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
-    if (strlen(s_pass) == 0) {
-        wifi_cfg.sta.threshold.authmode = WIFI_AUTH_OPEN;
-    }
+    build_base_sta_config(&wifi_cfg);
 
     ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_STA), "wifi", "set mode");
     ESP_RETURN_ON_ERROR(esp_wifi_set_config(WIFI_IF_STA, &wifi_cfg), "wifi", "set config");
     ESP_RETURN_ON_ERROR(esp_wifi_set_ps(WIFI_PS_NONE), "wifi", "disable power save");
     ESP_RETURN_ON_ERROR(esp_wifi_start(), "wifi", "wifi start");
 
-    log_line("连接 WiFi: %s", s_ssid);
+    /* 稳定射频发射功率（17 dBm），防止峰值电流冲击触发欠压复位 */
+    esp_err_t pwr_err = esp_wifi_set_max_tx_power(WIFI_TX_POWER_17DBM);
+    if (pwr_err != ESP_OK) {
+        log_line("设置 WiFi 发射功率失败: %s", esp_err_to_name(pwr_err));
+    }
+
+    configure_24g_lock_and_connect();
+
     EventBits_t bits = xEventGroupWaitBits(s_events, WIFI_CONNECTED_BIT, pdFALSE, pdTRUE,
                                            pdMS_TO_TICKS(timeout_ms));
     if (bits & WIFI_CONNECTED_BIT) {
@@ -497,10 +596,15 @@ esp_err_t wifi_reconnect(uint32_t timeout_ms)
     wifi_apply_net_config();
 
     xEventGroupClearBits(s_events, WIFI_CONNECTED_BIT);
+    s_reconnecting = true;
+    if (s_reconnect_timer) {
+        esp_timer_stop(s_reconnect_timer);
+    }
     esp_wifi_disconnect();
     vTaskDelay(pdMS_TO_TICKS(500));
-    esp_wifi_connect();
     log_line("正在重新连接 WiFi...");
+    configure_24g_lock_and_connect();
+    s_reconnecting = false;
     EventBits_t bits = xEventGroupWaitBits(s_events, WIFI_CONNECTED_BIT, pdFALSE, pdTRUE,
                                            pdMS_TO_TICKS(timeout_ms));
     return (bits & WIFI_CONNECTED_BIT) ? ESP_OK : ESP_ERR_TIMEOUT;

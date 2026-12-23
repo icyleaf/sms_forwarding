@@ -236,13 +236,21 @@ static bool rf_cycle(bool *try_fallback_out)
         char cops[64];
         snprintf(cops, sizeof(cops), "AT+COPS=1,2,\"%s\",%u", op_plmn, (unsigned)op_act);
         resp = modem_at(cops, 60000);
-        if (op_mode == OPERATOR_MODE_PREFERRED && try_fallback_out) {
-            *try_fallback_out = true;
+        bool cops_ok = resp && strstr(resp, "OK");
+        free(resp);
+        if (op_mode == OPERATOR_MODE_PREFERRED) {
+            if (!cops_ok) {
+                log_line("自愈 1/3：首选选网命令未成功，立即回退自动选网（AT+COPS=0）");
+                resp = modem_at("AT+COPS=0", 30000);
+                free(resp);
+            } else if (try_fallback_out) {
+                *try_fallback_out = true;
+            }
         }
     } else {
         resp = modem_at("AT+COPS=0", 30000);
+        free(resp);
     }
-    free(resp);
 
     /* CFUN 循环会丢掉运行期设置：短信直报、PDU 模式、禁用数据连接。
      * 注意顺序：实测 ML307Y 要等 SIM 重新 READY（CFUN=1 后约 8 秒）才把 +CNMI

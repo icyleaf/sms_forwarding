@@ -336,6 +336,7 @@ static bool apply_operator_selection(void)
                  act == OPERATOR_ACT_2G ? "2G" : act == OPERATOR_ACT_3G ? "3G" : "LTE");
         if (!at_command_ok(cmd, 60000)) {
             if (mode == OPERATOR_MODE_PREFERRED) {
+                modem_busy_kick();
                 log_line("首选选网命令未成功，立即回退为自动选网（AT+COPS=0）");
                 if (!at_command_ok("AT+COPS=0", 60000)) {
                     log_line("自动选网回退命令未成功，继续等待注册");
@@ -562,6 +563,7 @@ static void do_init(bool power_cycle)
 
     bool registered = wait_registered();
     if (!registered && need_auto_fallback) {
+        modem_busy_kick();
         log_line("首选运营商注册超时，自动回退为自动选网（AT+COPS=0）...");
         if (!at_command_ok("AT+COPS=0", 60000)) {
             log_line("自动选网回退命令未成功，继续等待注册");

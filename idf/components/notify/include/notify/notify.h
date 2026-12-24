@@ -30,6 +30,10 @@ void notify_sms_target(const char *sender, const char *message, const char *time
 /** 仅发送邮件（管理员命令结果等）。 */
 void notify_email(const char *subject, const char *body);
 
+/** 复用通知任务的 TLS 栈同步测试单个推送通道（避免网页异步任务另开 8 KB 栈导致堆碎片）。 */
+bool notify_test_channel(const push_channel_t *channel, const char *title, const char *message,
+                         const char *timestamp);
+
 /** 系统通知：邮件 + 所有已启用推送通道（启动、IP 变化、网络恢复、配置更新）。 */
 void notify_system(const char *title, const char *body);
 

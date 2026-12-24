@@ -23,7 +23,11 @@ static SemaphoreHandle_t s_mutex;
 static void load_str(const char *key, char *dst, size_t cap, const char *def)
 {
     size_t len = cap;
-    if (nvs_get_str(s_nvs, key, dst, &len) != ESP_OK) {
+    esp_err_t err = nvs_get_str(s_nvs, key, dst, &len);
+    if (err != ESP_OK) {
+        if (err == ESP_ERR_NVS_INVALID_LENGTH) {
+            log_line("NVS 键 %s 长度超过缓冲上限 %u 字节，已使用默认值", key, (unsigned)cap);
+        }
         snprintf(dst, cap, "%s", def ? def : "");
         return;
     }

@@ -31,6 +31,7 @@ CONFIG_LOG_MAXIMUM_LEVEL_INFO=y
 CONFIG_ESP_TASK_WDT_TIMEOUT_S=30
 # ---- 内存优化（C3 只有 ~300KB RAM，TLS 握手需要空间）----
 CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
+CONFIG_MBEDTLS_DYNAMIC_FREE_CONFIG_DATA=y
 # 入站记录缓冲：服务器常把整条证书链塞进一个 TLS 记录里，
 # smtp.qq.com 那条记录是 5489 字节（DigiCert RSA4096 三级链），4096 装不下，
 # 握手直接失败（日志里是 tls=0x87）。8192 能覆盖绝大多数站点。

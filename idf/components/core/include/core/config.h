@@ -49,7 +49,7 @@ typedef struct {
     char url[160];
     char key1[80];
     char key2[80];
-    char custom_body[256];
+    char custom_body[CFG_BODY_LEN];
 } push_channel_t;
 
 typedef struct {

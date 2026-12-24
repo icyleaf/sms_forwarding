@@ -11,8 +11,10 @@
 #include "core/sbuf.h"
 #include "core/util.h"
 #include "esp_crt_bundle.h"
+#include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_system.h"
+#include "esp_tls.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -87,14 +89,20 @@ static bool body_is_success(const push_channel_t *ch, const char *resp)
 typedef struct {
     char buf[512];
     size_t len;
+    esp_err_t tls_err;
+    int tls_stack_err;
+    int cert_flags;
 } http_body_t;
 
 /* esp_http_client_perform() 会自己把响应体读掉，不留给 esp_http_client_read_response()。
- * 所以在事件回调里顺手存一份，用来做业务成功判断。 */
+ * 所以在事件回调里顺手存一份，用来做业务成功判断；同时记录 TLS 底层错误码便于排障。 */
 static esp_err_t http_on_data(esp_http_client_event_t *evt)
 {
-    if (evt->event_id == HTTP_EVENT_ON_DATA && evt->user_data) {
-        http_body_t *body = (http_body_t *)evt->user_data;
+    if (!evt->user_data) {
+        return ESP_OK;
+    }
+    http_body_t *body = (http_body_t *)evt->user_data;
+    if (evt->event_id == HTTP_EVENT_ON_DATA) {
         if (evt->data_len > 0 && body->len < sizeof(body->buf) - 1) {
             size_t room = sizeof(body->buf) - 1 - body->len;
             size_t n = (size_t)evt->data_len < room ? (size_t)evt->data_len : room;
@@ -102,6 +110,11 @@ static esp_err_t http_on_data(esp_http_client_event_t *evt)
             body->len += n;
             body->buf[body->len] = '\0';
         }
+    } else if (evt->event_id == HTTP_EVENT_ERROR && evt->data) {
+        const esp_tls_error_handle_t err_info = (const esp_tls_error_handle_t)evt->data;
+        body->tls_err = err_info->last_error;
+        body->tls_stack_err = err_info->esp_tls_error_code;
+        body->cert_flags = err_info->esp_tls_flags;
     }
     return ESP_OK;
 }
@@ -134,8 +147,11 @@ static bool execute_once(const push_channel_t *ch, const push_request_t *req,
     bool ok = false;
     esp_err_t err = esp_http_client_perform(client);
     if (err != ESP_OK) {
-        log_line("[%s] HTTP 请求失败: %s（errno=%d，可用堆=%u KB）", name, esp_err_to_name(err),
-                 esp_http_client_get_errno(client), (unsigned)(esp_get_free_heap_size() / 1024));
+        log_line("[%s] HTTP 请求失败: %s（errno=%d，tls=0x%x/0x%x flags=0x%x，可用堆=%u KB，最大块=%u KB）",
+                 name, esp_err_to_name(err), esp_http_client_get_errno(client),
+                 (unsigned)acc.tls_err, (unsigned)acc.tls_stack_err, (unsigned)acc.cert_flags,
+                 (unsigned)(esp_get_free_heap_size() / 1024),
+                 (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT) / 1024));
         *status_out = 0;
         esp_http_client_cleanup(client);
         return false;

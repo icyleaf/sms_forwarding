@@ -9,6 +9,7 @@
 #include "core/log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "notify/email.h"
 #include "notify/push.h"
@@ -25,6 +26,9 @@ typedef struct {
     bool do_push;
     bool is_notice; /* true=系统通知（title+body），false=短信（sender+message） */
     int8_t push_target; /* RULE_TARGET_ALL 或 0..N-1 单个推送通道索引 */
+    const push_channel_t *test_channel; /* 非 NULL 表示同步单通道测试 */
+    bool *test_ok;
+    SemaphoreHandle_t test_done;
     char sender[NOTIFY_SENDER_MAX];
     char timestamp[NOTIFY_TIME_MAX];
     char subject[NOTIFY_SUBJECT_MAX];
@@ -48,6 +52,18 @@ static void notify_worker(void *arg)
 
     while (1) {
         if (xQueueReceive(s_queue, job, portMAX_DELAY) != pdTRUE) {
+            continue;
+        }
+        if (job->test_channel) {
+            bool ok = push_send_channel(job->test_channel, job->sender, job->message,
+                                        job->timestamp, job->is_notice);
+            if (job->test_ok) {
+                *job->test_ok = ok;
+            }
+            if (job->test_done) {
+                xSemaphoreGive(job->test_done);
+            }
+            __sync_sub_and_fetch(&s_pending, 1);
             continue;
         }
         if (job->do_push) {
@@ -226,6 +242,46 @@ void notify_email(const char *subject, const char *body)
     snprintf(job->body, sizeof(job->body), "%s", body);
     enqueue(job);
     free(job);
+}
+
+bool notify_test_channel(const push_channel_t *channel, const char *title, const char *message,
+                         const char *timestamp)
+{
+    if (!channel || !s_queue) {
+        return false;
+    }
+    SemaphoreHandle_t done = xSemaphoreCreateBinary();
+    notify_job_t *job = calloc(1, sizeof(notify_job_t));
+    if (!done || !job) {
+        if (done) {
+            vSemaphoreDelete(done);
+        }
+        free(job);
+        return false;
+    }
+    bool ok = false;
+    job->is_notice = true;
+    job->test_channel = channel;
+    job->test_ok = &ok;
+    job->test_done = done;
+    snprintf(job->sender, sizeof(job->sender), "%s", title ? title : "");
+    snprintf(job->message, sizeof(job->message), "%s", message ? message : "");
+    snprintf(job->timestamp, sizeof(job->timestamp), "%s", timestamp ? timestamp : "");
+
+    __sync_add_and_fetch(&s_pending, 1);
+    if (xQueueSend(s_queue, job, pdMS_TO_TICKS(5000)) != pdTRUE) {
+        __sync_sub_and_fetch(&s_pending, 1);
+        free(job);
+        vSemaphoreDelete(done);
+        log_line("通知队列已满，跳过通道测试");
+        return false;
+    }
+    free(job);
+
+    /* 最长等待 3 次重试 × 10s 超时 + 余量 */
+    xSemaphoreTake(done, pdMS_TO_TICKS(45000));
+    vSemaphoreDelete(done);
+    return ok;
 }
 
 bool notify_drain(uint32_t timeout_ms)

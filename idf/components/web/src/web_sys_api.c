@@ -11,6 +11,7 @@
 #include "freertos/task.h"
 #include "net/wifi.h"
 #include "notify/email.h"
+#include "notify/notify.h"
 #include "notify/push.h"
 #include "sched/sched.h"
 #include "web_internal.h"
@@ -125,8 +126,8 @@ static void push_test_async(web_async_ctx_t *ctx, sbuf_t *out, const char **ctyp
     strftime(ts, sizeof(ts), "%y/%m/%d %H:%M:%S", &tmv);
 
     log_line("网页端测试推送通道: %s（类型 %u）", ch.name, (unsigned)ch.type);
-    bool ok = push_send_channel(&ch, "推送通道测试",
-                                "这是一条来自设备的测试消息，收到即说明该通道配置可用。", ts, true);
+    bool ok = notify_test_channel(&ch, "推送通道测试",
+                                  "这是一条来自设备的测试消息，收到即说明该通道配置可用。", ts);
     if (ok) {
         web_json_ok(out, "测试消息已发送到「%s」", ch.name);
     } else {
@@ -150,8 +151,8 @@ esp_err_t handler_push_test(httpd_req_t *req)
         httpd_resp_sendstr(req, "{\"success\":false,\"message\":\"通道参数过长\"}");
         return ESP_OK;
     }
-    /* 走 HTTPS 通道需要 TLS 握手，栈给 8 KB；任务起不来时 spawn 内部已经回过 503 JSON，不能再发第二遍 */
-    web_spawn_async3_ex(req, push_test_async, "", body, "", 8192);
+    /* 实际 TLS 握手委托给已有 8 KB 栈的 notify 任务执行，此处仅需 4 KB 等待栈 */
+    web_spawn_async3_ex(req, push_test_async, "", body, "", 4096);
     free(body);
     return ESP_OK;
 }

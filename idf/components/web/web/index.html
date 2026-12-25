@@ -586,10 +586,25 @@ body.chan-dirty main{padding-bottom:150px}
             </select>
           </div>
         </div>
-        <div class="field" id="operPlmnRow" style="margin-top:10px">
-          <label>PLMN（MCC + MNC）</label>
-          <input id="operCode" placeholder="例如 46000" inputmode="numeric" maxlength="6">
-          <div class="tip" style="margin-top:4px">中国移动 46000 / 中国联通 46001 / 中国电信 46011；手动/首选模式需要</div>
+        <div id="operPlmnRow" style="margin-top:10px">
+          <div class="grid two">
+            <div class="field"><label>预设运营商</label>
+              <select id="operPreset">
+                <option value="">自定义输入 PLMN...</option>
+                <option value="46000">中国移动 (46000)</option>
+                <option value="46001">中国联通 (46001)</option>
+                <option value="46011">中国电信 (46011)</option>
+                <option value="46015">中国广电 (46015)</option>
+                <option value="44010">日本 NTT DOCOMO (44010)</option>
+                <option value="44020">日本 SoftBank 软银 (44020)</option>
+                <option value="44050">日本 KDDI / au (44050)</option>
+              </select>
+            </div>
+            <div class="field"><label>PLMN（MCC + MNC）</label>
+              <input id="operCode" placeholder="例如 44010" inputmode="numeric" maxlength="6">
+            </div>
+          </div>
+          <div class="tip" style="margin-top:4px">可直接选预设运营商，或手动填写 5~6 位数字 PLMN；手动/首选模式需要</div>
         </div>
         <div class="field" style="margin-top:10px">
           <label>APN（接入点名称）</label>
@@ -1287,10 +1302,20 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
 
   /* ---------- 配置 ---------- */
   /* ---------- 选网配置：手动/首选模式才显示 PLMN / 网络类型 ---------- */
+  function syncOperatorPreset(){
+    var sel = $('operPreset'), code = ($('operCode').value || '').trim();
+    if (!sel) return;
+    var matched = '';
+    for (var i = 0; i < sel.options.length; i++) {
+      if (sel.options[i].value && sel.options[i].value === code) { matched = code; break; }
+    }
+    sel.value = matched;
+  }
   function syncOperatorForm(){
     var needPlmn = $('operMode').value !== '0';
     $('operPlmnRow').style.display = needPlmn ? '' : 'none';
     $('operActRow').style.display = needPlmn ? '' : 'none';
+    if (needPlmn) syncOperatorPreset();
   }
   /* ---------- 静态 IP：固定 IP 模式才展开输入框 ---------- */
   function syncNetForm(){
@@ -2592,6 +2617,17 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
     '下载要用 GSMA SGP.22 的加密流程（连 SM-DP+ 的 TLS + 几十 KB 的加密安装包），单片机内存和算力都扛不住，': 'Downloading a profile needs the GSMA SGP.22 secure flow (TLS to the SM-DP+ plus a tens-of-KB encrypted package), which is beyond the MCU,',
     '所以这一步交给电脑：仓库里的': 'so this step runs on your PC: the',
     '中国移动 46000 / 中国联通 46001 / 中国电信 46011；手动/首选模式需要': 'China Mobile 46000 / Unicom 46001 / Telecom 46011; required in manual or preferred mode',
+    '预设运营商': 'Carrier preset',
+    '自定义输入 PLMN...': 'Custom PLMN...',
+    '中国移动 (46000)': 'China Mobile (46000)',
+    '中国联通 (46001)': 'China Unicom (46001)',
+    '中国电信 (46011)': 'China Telecom (46011)',
+    '中国广电 (46015)': 'China Broadnet (46015)',
+    '日本 NTT DOCOMO (44010)': 'Japan NTT DOCOMO (44010)',
+    '日本 SoftBank 软银 (44020)': 'Japan SoftBank (44020)',
+    '日本 KDDI / au (44050)': 'Japan KDDI / au (44050)',
+    '例如 44010': 'e.g. 44010',
+    '可直接选预设运营商，或手动填写 5~6 位数字 PLMN；手动/首选模式需要': 'Pick a carrier preset or enter a 5–6 digit PLMN; required in manual or preferred mode',
     '转发规则': 'Forwarding Rules',
     '按发送者与内容关键字决定转发、丢弃或兜底': 'Route or drop SMS by sender and content keywords',
     '保存转发规则': 'Save rules',
@@ -3146,6 +3182,8 @@ jsQR 1.4.0 — https://github.com/cozmo/jsQR — Apache License 2.0
     $('atPick').addEventListener('change', function(){ if (this.value) $('atCmd').value = this.value; });
     $('flightSw').addEventListener('change', toggleFlight);
     $('operMode').addEventListener('change', syncOperatorForm);
+    $('operPreset').addEventListener('change', function(){ if (this.value) $('operCode').value = this.value; });
+    $('operCode').addEventListener('input', syncOperatorPreset);
     $('ruleFbAct').addEventListener('change', syncRuleFb);
     $('rtBtn').addEventListener('click', function(){ runRuleTest(this); });
     $('netMode').addEventListener('change', syncNetForm);

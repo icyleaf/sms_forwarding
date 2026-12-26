@@ -208,9 +208,11 @@ static void parse_ati(const char *resp)
     }
 }
 
-/** 从应答中逐行解析注册状态，只认 +CEREG/+CREG 行的第 2 字段（stat 1=本地 / 5=漫游）。 */
-static bool reg_registered(const char *resp)
+/** 解析 +CEREG/+CREG 注册状态，并可选返回 +CEREG 的 stat（1=本地 / 5=漫游）。 */
+static bool reg_registered(const char *resp, int *eps_stat)
 {
+    bool registered = false;
+    if (eps_stat) *eps_stat = -1;
     char buf[512];
     snprintf(buf, sizeof(buf), "%s", resp);
     char *save = NULL;
@@ -243,25 +245,80 @@ static bool reg_registered(const char *resp)
         } else if (cnt >= 1) {
             stat = first;            /* URC：<stat>,"<lac>",... */
         }
-        if (stat == 1 || stat == 5) return true;
+        /* 查询应答可能夹着 URC，与 registered 的判据一致，优先采用已注册状态。 */
+        if (eps_stat && util_starts_with(line, "+CEREG:")) {
+            if (stat == 1 || stat == 5 || *eps_stat < 0) *eps_stat = stat;
+        }
+        if (stat == 1 || stat == 5) {
+            registered = true;
+        }
+    }
+    return registered;
+}
+
+static bool wait_registered(int *eps_stat, int max_polls)
+{
+    for (int i = 0; i < max_polls; i++) {
+        modem_busy_kick(); /* 同 wait_at_ready：窗口内续心跳 */
+        char resp[512] = {0};
+        at_result_t result = at_command("AT+CEREG?", resp, sizeof(resp), 2000);
+        if (result != AT_RESULT_TIMEOUT) {
+            if (reg_registered(resp, eps_stat)) {
+                if (result != AT_RESULT_OK && eps_stat) *eps_stat = -1;
+                return true;
+            }
+        }
+        log_line("等待网络注册... (%d/%d)", i + 1, max_polls);
+        led_blink(500);
     }
     return false;
 }
 
-static bool wait_registered(void)
+/* issue #87：ML307A 漫游时首次注册成功但可能收不到短信，重新附着后恢复。 */
+static bool wait_detached(void)
 {
-    for (int i = 0; i < 30; i++) {
-        modem_busy_kick(); /* 同 wait_at_ready：窗口内续心跳 */
-        char resp[512] = {0};
-        if (at_command("AT+CEREG?", resp, sizeof(resp), 2000) != AT_RESULT_TIMEOUT) {
-            if (reg_registered(resp)) {
+    for (int i = 0; i < 2; i++) {
+        modem_busy_kick();
+        char resp[128] = {0};
+        if (at_command("AT+CGATT?", resp, sizeof(resp), 3000) == AT_RESULT_OK) {
+            const char *p = strstr(resp, "+CGATT:");
+            int state = -1;
+            if (p && sscanf(p, "+CGATT: %d", &state) == 1 && state == 0) {
                 return true;
             }
         }
-        log_line("等待网络注册... (%d/30)", i + 1);
-        led_blink(500);
+        vTaskDelay(pdMS_TO_TICKS(500));
     }
     return false;
+}
+
+static bool ml307a_reattach(void)
+{
+    log_line("ML307A 短信接收兼容性处理: 重新附着网络");
+    modem_busy_kick();
+    bool detach_ok = at_command_ok("AT+CGATT=0", 10000);
+    bool detached = wait_detached();
+    if (!detach_ok || !detached) {
+        log_line("ML307A 二次附着：未完整确认 detach，仍尝试恢复附着");
+    }
+
+    /* 即使 detach 超时/返回 ERROR，也可能已脱网，尝试恢复 */
+    modem_busy_kick();
+    bool attach_ok = at_command_ok("AT+CGATT=1", 30000);
+    /* 重挂只尝试一次；附着后仍未注册就交给现有 netmon 自愈。 */
+    bool registered = wait_registered(NULL, 5);
+    /* 重新附着可能恢复 CID 1，即使注册等待超时也只尝试停用一次。 */
+    modem_busy_kick();
+    if (!at_command_ok("AT+CGACT=0,1", 5000)) {
+        log_line("ML307A 二次附着后禁用数据连接失败");
+    }
+    if (detach_ok && detached && attach_ok && registered) {
+        log_line("ML307A 二次附着完成，网络已注册");
+    } else {
+        log_line("ML307A 二次附着未完整确认：detach=%d attach=%d registered=%d",
+                 detach_ok && detached, attach_ok, registered);
+    }
+    return registered;
 }
 
 /* 应用数据 APN 与可选认证：APN 留空表示由模组按 SIM 自动选择（推荐）。
@@ -390,25 +447,23 @@ static bool query_self_phone(char *out, size_t cap)
 }
 
 /**
- * 本机号码：用户没填时尝试从 SIM 卡自动读取并落盘；已填写则保留用户值，
+ * 本机号码：每次初始化从 SIM 卡读取到运行期缓存，不落盘；已填写则保留用户值，
  * 仅在两者不一致时提示，避免换卡后悄悄改掉手填的号码。
  */
 static void detect_self_phone(void)
 {
     char num[24] = {0};
     if (!query_self_phone(num, sizeof(num))) {
+        config_set_detected_self_phone(NULL);
         log_line("未能自动获取本机号码（AT+CNUM 无结果），可在后台「本机号码」手动填写");
         return;
     }
 
+    config_set_detected_self_phone(num);
     char configured_num[sizeof(((app_config_t *)0)->self_phone)] = {0};
     app_config_t *cfg = config_lock();
     snprintf(configured_num, sizeof(configured_num), "%s", cfg->self_phone);
     bool configured = configured_num[0] != '\0';
-    if (!configured) {
-        snprintf(cfg->self_phone, sizeof(cfg->self_phone), "%s", num);
-        config_save_locked();
-    }
     config_unlock();
 
     if (!configured) {
@@ -487,6 +542,7 @@ static void do_init(bool power_cycle)
 {
     s_ready = false;
     s_init_done = false;
+    config_set_detected_self_phone(NULL);
     s_expect_pdu = false;
     sms_assembler_reset();
 
@@ -547,7 +603,7 @@ static void do_init(bool power_cycle)
 
     apply_sms_config();
 
-    /* 本机号码：用户未配置时尝试自动读取，失败就保持为空 */
+    /* 本机号码：刷新运行期检测值，手填值始终优先 */
     detect_self_phone();
 
     /* 打开注册状态主动上报：小区切换/掉线会立刻在日志里出现 +CREG/+CEREG */
@@ -561,14 +617,24 @@ static void do_init(bool power_cycle)
     /* 应用持久化的选网配置（默认自动选择） */
     bool need_auto_fallback = apply_operator_selection();
 
-    bool registered = wait_registered();
-    if (!registered && need_auto_fallback) {
+    int stat = -1;
+    bool initially_registered = wait_registered(&stat, 30);
+    if (!initially_registered && need_auto_fallback) {
         modem_busy_kick();
         log_line("首选运营商注册超时，自动回退为自动选网（AT+COPS=0）...");
         if (!at_command_ok("AT+COPS=0", 60000)) {
             log_line("自动选网回退命令未成功，继续等待注册");
         }
-        registered = wait_registered();
+        stat = -1;
+        initially_registered = wait_registered(&stat, 30);
+    }
+    bool registered = initially_registered;
+    if (registered && strcmp(s_model, "ML307A") == 0) {
+        if (stat == 5) {
+            registered = ml307a_reattach();
+        } else {
+            log_line("ML307A 未确认漫游注册（CEREG stat=%d），跳过二次附着", stat);
+        }
     }
 
     if (registered) {
@@ -576,7 +642,11 @@ static void do_init(bool power_cycle)
         s_ready = true;
         led_set(false);
     } else {
-        log_line("网络注册超时（无 SIM 卡或信号差），模组功能不可用");
+        if (initially_registered) {
+            log_line("ML307A 二次附着后未确认网络注册，等待网络守护恢复");
+        } else {
+            log_line("网络注册超时（无 SIM 卡或信号差），模组功能不可用");
+        }
         s_ready = false;
         led_set(true);
     }
@@ -806,6 +876,7 @@ static void modem_worker(void *arg)
             break;
         case JOB_SOFT_RESET: {
             log_line("正在软重启模组（AT+CFUN=1,1）...");
+            config_set_detected_self_phone(NULL);
             bool cmd_ok = at_command_ok("AT+CFUN=1,1", 15000);
             if (!cmd_ok) {
                 log_line("软重启指令无应答，直接改为硬重启");
